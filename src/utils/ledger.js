@@ -67,6 +67,7 @@ async function partiesFor(db, sessionId) {
 }
 
 const money = (cents) => Math.round(cents || 0) / 100;
+const { formatMinutes: fmtMins } = require("./lateArrival");
 
 /**
  * What the family reads: every charge on a visit, itemised, plus the totals.
@@ -88,7 +89,18 @@ function describe(row) {
   };
   const lines = [];
   if (b) {
-    if (b.baseCents) {
+    // v1.168.0 — a check-out settlement starts from what was BOOKED, so the adjustments below
+    // add up to what was paid. It used to start from the amount already adjusted and then
+    // subtract the early departure again, so the lines over-counted the cut.
+    // A visit that went exactly as booked keeps the plain "Care — 8 h" line.
+    const adjusted = !!(b.overtimeCents || b.breakDeductionCents || b.lateArrivalCents || b.earlyDepartureCents);
+    const fromBooking = b.settledAt === "check-out" && b.quotedCents != null && adjusted;
+    if (fromBooking) {
+      lines.push({
+        label: b.scheduledHours && b.hourlyCents ? `Booked — ${b.scheduledHours} h at $${(b.hourlyCents / 100).toFixed(2)}/h` : "Booked",
+        amount: money(b.quotedCents),
+      });
+    } else if (b.baseCents) {
       lines.push({
         label: b.hours ? `Care — ${b.hours} h at $${(b.hourlyCents / 100).toFixed(2)}/h` : "Care",
         amount: money(b.baseCents),
@@ -96,7 +108,15 @@ function describe(row) {
     }
     if (b.overtimeCents) lines.push({ label: `Overtime — ${b.overtimeMinutes} min`, amount: money(b.overtimeCents) });
     if (b.breakDeductionCents) lines.push({ label: `Unpaid breaks — ${b.breakMinutes} min`, amount: -money(b.breakDeductionCents) });
-    if (b.earlyDepartureCents) lines.push({ label: `Left ${b.earlyMinutes} min early`, amount: -money(b.earlyDepartureCents) });
+    // v1.168.0 — a late check-in is its own line. Before, the whole shortfall was "Left N min
+    // early", which read "Left 0 min early" for someone who arrived late and left on time.
+    if (b.lateArrivalCents) lines.push({ label: `Arrived ${fmtMins(b.lateMinutes)} late — paid from check-in`, amount: -money(b.lateArrivalCents) });
+    if (b.earlyDepartureCents) {
+      lines.push({
+        label: b.earlyMinutes ? `Left ${fmtMins(b.earlyMinutes)} early` : "Shorter than booked — paid from check-in",
+        amount: -money(b.earlyDepartureCents),
+      });
+    }
     if (b.surchargeCents) {
       lines.push({ label: "Short-notice booking", amount: money(b.surchargeCents) });
       if (b.surchargeToCaregiverCents != null) {

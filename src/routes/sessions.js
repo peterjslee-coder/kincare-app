@@ -10,6 +10,7 @@ const { captureException } = require("../utils/sentry");
 const availabilityRouter = require("./availability");
 const { sendPushToUser, notifyAdmins, sendSessionReminders } = require("./push");
 const { calculateSessionCost, isShortNoticeVisit, SURCHARGE_CAREGIVER_SHARE } = require("../utils/rateCalculator");
+const { lateArrivalMinutes, formatMinutes: formatLateMinutes } = require("../utils/lateArrival");
 const { getNowInZone, getTodayStringInZone, buildDateTimeInZone, zonedDateTimeToInstant, formatTimeForDisplay, parseTimeToMinutes, formatDateRelative } = require("../utils/timezone");
 // v1.123.0 — the one describer for "what does this time change change" (shared with the client).
 const TimeChange = require("../../public/js/timeChange");
@@ -2689,6 +2690,14 @@ router.post("/:id/check-out", blockWhileImpersonating("end a real visit and sett
     const adjustedCents = Math.round(adjustedCost * 100);
     const overtimeCents = Math.round(overtimeCost * 100);
     const perMinuteCents = scheduledDuration > 0 ? (quotedCents / (scheduledDuration * 60)) : 0;
+    // v1.168.0 — a short visit is not always an early departure. Pay counts from check-in, so a
+    // caregiver who arrived late and left on time was paid less with no reason given: the
+    // receipt said "Left 0 min early". The shortfall is now split — the late start first (up
+    // to what that time was worth), whatever is left is the early departure.
+    const breakDeductionCents = Math.round(unpaidBreakMinutes * perMinuteCents);
+    const shortfallCents = Math.max(0, quotedCents + overtimeCents - adjustedCents - breakDeductionCents);
+    const lateMinutes = visitLog ? lateArrivalMinutes(session, visitLog.check_in_time) : 0;
+    const lateArrivalCents = Math.min(shortfallCents, Math.round(lateMinutes * perMinuteCents));
     const settlementBreakdown = {
       quotedCents,
       scheduledHours: scheduledDuration,
@@ -2697,9 +2706,11 @@ router.post("/:id/check-out", blockWhileImpersonating("end a real visit and sett
       overtimeMinutes,
       overtimeCents,
       breakMinutes: unpaidBreakMinutes,
-      breakDeductionCents: Math.round(unpaidBreakMinutes * perMinuteCents),
+      breakDeductionCents,
+      lateMinutes: lateArrivalCents > 0 ? lateMinutes : 0,
+      lateArrivalCents,
       earlyMinutes: earlyMinutes > 15 ? Math.round(earlyMinutes) : 0,
-      earlyDepartureCents: Math.max(0, quotedCents + overtimeCents - adjustedCents - Math.round(unpaidBreakMinutes * perMinuteCents)),
+      earlyDepartureCents: shortfallCents - lateArrivalCents,
       settledAt: "check-out",
     };
 
@@ -5246,7 +5257,7 @@ router.get("/:id", async (req, res) => {
   const session0 = await db.prepare(`
     SELECT cs.*,
       cr.first_name || ' ' || cr.last_name AS recipient_name,
-      cr.location_address, cr.location_city, cr.location_state,
+      cr.location_address, cr.location_city, cr.location_state, cr.timezone AS care_timezone,
       u.first_name || ' ' || u.last_name AS caregiver_name,
       cp.rating_avg, cp.specialties AS caregiver_specialties,
       cp.hourly_rate, cp.rate_daytime, cp.rate_nighttime, cp.rate_overnight,
@@ -5336,6 +5347,19 @@ router.get("/:id", async (req, res) => {
       costBreakdown.caregiverPayout = Math.round((costBreakdown.caregiverPayout + otCost) * 100) / 100;
     }
     costBreakdown.flexPolicy = session.flex_timing || 'strict';
+
+    // v1.168.0 — why the pay is smaller than the job she accepted. Pete: "I do want her to
+    // understand why the job she accepted said $100 some dollars and the job she's getting paid
+    // for is much less." Worked out from the visit log, so it shows during the visit too.
+    const lateMin = visitLog ? lateArrivalMinutes(session, visitLog.check_in_time) : 0;
+    if (lateMin > 0) {
+      costBreakdown.lateArrival = {
+        minutes: lateMin,
+        label: formatLateMinutes(lateMin),
+        checkInAt: visitLog.check_in_time,
+        bookedStart: String(session.scheduled_time).slice(0, 5),
+      };
+    }
   }
 
   // v1.108.0 — the report, labelled for reading, and the AI's summary sentence (only the
@@ -5379,6 +5403,16 @@ router.get("/:id", async (req, res) => {
       }
     }
   } catch (e) { captureException(e, { where: "sessions: receipt" }); }
+
+  // v1.168.0 — what the job was booked at, frozen on the check-out ledger row before the
+  // session's own cost was overwritten with the amount actually worked.
+  if (costBreakdown && costBreakdown.lateArrival && receipt && receipt.entries) {
+    const settled = receipt.entries.find((e) => e.breakdown && e.breakdown.quotedCents != null && e.breakdown.settledAt);
+    if (settled) {
+      costBreakdown.lateArrival.bookedHours = settled.breakdown.scheduledHours || null;
+      costBreakdown.lateArrival.bookedCaregiverPay = Math.round(settled.breakdown.quotedCents) / 100;
+    }
+  }
 
   // v1.127.1 — the visit sheet showed Edit on the instructions to anyone in the family role,
   // and the server then refused most of them. Ask the server's own rule instead.

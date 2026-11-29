@@ -522,6 +522,14 @@ const WN_PREVIEWS = {
   ),
   // v1.161.0 — the caller's picture fills her tablet
   // v1.166.0 — lost mode
+  // v1.168.0 — a late start, explained
+  lateCheckinExplained: () => (
+    <div style={{ ...wnCard, padding: 10, fontSize: 11, color: 'var(--text-primary)', textAlign: 'center' }}>
+      <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>You Earn</div>
+      <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--role-color)' }}>$93.50</div>
+      <div style={{ fontSize: 10, color: 'var(--text-tertiary)', lineHeight: 1.4, marginTop: 4, textAlign: 'left' }}>{'\u23F1\uFE0E'} You checked in at 10:47 AM, 1 h 47 min after the 9:00 AM start. Pay counts from check-in, so it's less than the $132.00 the job was booked at.</div>
+    </div>
+  ),
   findTheHub: () => (
     <div style={{ ...wnCard, padding: 10, fontSize: 11, background: '#b71c1c', color: '#fff', textAlign: 'center' }}>
       <div style={{ fontWeight: 800, fontSize: 13 }}>{'\u{1F50A}'} The family is looking for this tablet</div>

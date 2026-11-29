@@ -31,6 +31,21 @@ const WINDOW_DAYS = 45;
 
 const ENTRIES = [
   {
+    id: "late-checkin-explained",
+    version: "1.168.0",
+    date: "2026-11-29",
+    audience: ["family", "caregiver"],
+    title: "Why a visit paid less than it was booked at",
+    body: "Pay counts from check-in, so a visit that starts late pays for the time actually worked. The visit sheet and the receipt now say so in plain words, instead of leaving a smaller number unexplained.",
+    howTo: [
+      "Open a visit from Schedule or Home",
+      "Under the amount, a short line gives the check-in time and the booked start",
+      "In Payments, tap a visit to see Booked, then what changed",
+    ],
+    examples: ["Checked in at 10:47 AM, 1 h 47 min after the 9:00 AM start", "Booked — 6 h at $22.00/h"],
+    preview: "lateCheckinExplained",
+  },
+  {
     id: "hub-one-stream",
     version: "1.161.0",
     date: "2026-11-25",
