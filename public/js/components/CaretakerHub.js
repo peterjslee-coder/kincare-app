@@ -4966,6 +4966,32 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
               <MileageCheckoutSummary sessionId={checkOutSession.id} />
             )}
 
+            {/* v1.168.0 — a quiet line when she checked in late: pay counts from check-in, so the
+                amount will be less than the job was booked at. Pete: "It doesn't have to be in
+                your face." Same 15-minute threshold as the server (src/utils/lateArrival.js). */}
+            {(() => {
+              if (!checkOutSession || !checkOutSession.checkInTime) return null;
+              const sDate = checkOutSession.date || checkOutSession.scheduled_date;
+              const sTime = checkOutSession.time || checkOutSession.scheduled_time;
+              if (!sDate || !sTime) return null;
+              const careTz = checkOutSession.timezone || 'America/New_York';
+              const [hh, mm] = sTime.split(':').map(Number);
+              const [sy, smo, sd] = sDate.split('-').map(Number);
+              // Both in the care-TZ wall-clock frame, the same trick the early warning uses.
+              const inWall = new Date(new Date(checkOutSession.checkInTime).toLocaleString('en-US', { timeZone: careTz }));
+              const startWall = new Date(inWall);
+              startWall.setFullYear(sy, smo - 1, sd);
+              startWall.setHours(hh, mm, 0, 0);
+              const lateMins = Math.round((inWall - startWall) / 60000);
+              if (!(lateMins > 15)) return null;
+              const fmt = (d) => `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() >= 12 ? 'PM' : 'AM'}`;
+              const h = Math.floor(lateMins / 60), r = lateMins % 60;
+              const lateStr = h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`;
+              return React.createElement('div', { 'data-testid': 'checkout-late-arrival', style: {
+                fontSize: 12, color: 'var(--text-tertiary)', lineHeight: 1.45, marginBottom: 12,
+              }}, `\u23F1\uFE0E You checked in at ${fmt(inWall)}, ${lateStr} after the ${fmt(startWall)} start. Pay counts from check-in, so it will be less than the job was booked at.`);
+            })()}
+
             {/* ─── EARLY DEPARTURE WARNING ─── */}
             {(() => {
               if (!checkOutSession) return null;
@@ -4990,7 +5016,12 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
               const endTimeStr = `${endH % 12 || 12}:${String(endM).padStart(2, '0')} ${endH >= 12 ? 'PM' : 'AM'}`;
               // Calculate pay impact
               const totalMins = sDur * 60;
-              const actualMins = totalMins - minsEarly;
+              // v1.168.0 — pay counts from check-in, so a late start shrinks it too.
+              let actualMins = totalMins - minsEarly;
+              if (checkOutSession.checkInTime) {
+                const inWall = new Date(new Date(checkOutSession.checkInTime).toLocaleString('en-US', { timeZone: careTz }));
+                actualMins = Math.max(0, (nowCare - inWall) / 60000);
+              }
               const roundedMins = Math.ceil(actualMins / 5) * 5;
               const payPercent = Math.round((roundedMins / totalMins) * 100);
               return React.createElement('div', { style: {

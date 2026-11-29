@@ -160,3 +160,37 @@ test("a tip is its own record: all of it hers, the card fee passed through", asy
   expect(tip.platform_cents).toBe(0);
   expect(tip.card_fee_cents).toBe(tip.family_cents - 2000);
 });
+
+// v1.168.0 — Pete, 11/29: Faith checked in 1 h 47 min late and left on time. Pay counted from
+// check-in, but the record called the whole cut "Left 0 min early".
+test("a late check-in is recorded as a late start, not an early departure", async () => {
+  const startAt = new Date(Date.now() - 360 * 60000); // a 6 h visit that ends now
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(startAt).map((p) => [p.type, p.value]));
+  const sid = uuid();
+  await db.prepare(`
+    INSERT INTO care_sessions (id, care_recipient_id, family_user_id, caregiver_id, service_type, status,
+      scheduled_date, scheduled_time, duration_hours, estimated_cost, short_notice_surcharge, agreed_rate,
+      stripe_payment_intent_id, authorized_amount, payment_status, flex_timing, created_at)
+    VALUES (?, ?, ?, ?, 'companionship', 'in_progress', ?, ?, 6, 132, 0, 22, ?, 15840, 'authorized', 'strict', NOW())
+  `).run(sid, recipientId, family.user.id, profileId, `${parts.year}-${parts.month}-${parts.day}`,
+    `${parts.hour}:${parts.minute}`, `pi_hold_${sid.slice(0, 8)}`);
+  await db.prepare(`
+    INSERT INTO visit_logs (id, session_id, caregiver_id, check_in_time, created_at)
+    VALUES (?, ?, ?, NOW() - interval '253 minutes', NOW())
+  `).run(uuid(), sid, profileId);
+  expect((await checkOut(sid)).status).toBe(200);
+  const b = JSON.parse((await entries(sid)).find((x) => x.kind === "capture").breakdown);
+  expect(b.lateMinutes).toBeGreaterThanOrEqual(106);
+  expect(b.lateMinutes).toBeLessThanOrEqual(108);
+  expect(b.lateArrivalCents).toBeGreaterThan(3500);
+  expect(b.earlyDepartureCents).toBe(0);
+  expect(b.quotedCents - b.lateArrivalCents - b.earlyDepartureCents).toBe(b.baseCents);
+
+  const sheet = await h.request.get(`/api/sessions/${sid}`).set(h.auth(tina.token));
+  expect(sheet.status).toBe(200);
+  expect(sheet.body.costBreakdown.lateArrival).toEqual(expect.objectContaining({
+    label: expect.stringMatching(/^1 h 4[678] min$/), bookedCaregiverPay: 132, bookedHours: 6,
+  }));
+});

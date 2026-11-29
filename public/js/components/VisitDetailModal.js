@@ -334,6 +334,32 @@ const VisitDetailModal = window.VisitDetailModal = ({ sessionId, role, onClose, 
           const tipAmount = tipEntries.reduce((n, e) => n + (Number(e.toCaregiver) || 0), 0);
           const tipCardFee = tipEntries.reduce((n, e) => n + (Number(e.cardFee) || 0), 0);
           const cgFirst = String((data.session && data.session.caregiver_name) || '').split(' ')[0] || 'the caregiver';
+          // v1.168.0 — pay counts from check-in. Pete, 11/29: "I do want her to understand why
+          // the job she accepted said $100 some dollars and the job she's getting paid for is
+          // much less than that. It doesn't have to be in your face." One quiet line, both roles.
+          const late = cost && cost.lateArrival;
+          const lateNote = (() => {
+            if (!late) return null;
+            const tz = (s && s.care_timezone) || 'America/New_York';
+            let inAt = '';
+            try { inAt = new Date(late.checkInAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz }); } catch (e) { inAt = ''; }
+            const [bh, bm] = String(late.bookedStart || '').split(':').map(Number);
+            const startStr = Number.isFinite(bh) ? `${bh % 12 || 12}:${String(bm || 0).padStart(2, '0')} ${bh >= 12 ? 'PM' : 'AM'}` : 'the booked start';
+            const who = role === 'caregiver' ? 'You' : cgFirst;
+            const lead = `${who} checked in${inAt ? ` at ${inAt}` : ''}, ${late.label} after the ${startStr} start. Pay counts from check-in`;
+            if (s.status === 'completed' && late.bookedCaregiverPay != null && role === 'caregiver') {
+              return `${lead}, so it's less than the $${late.bookedCaregiverPay.toFixed(2)} the job was booked at.`;
+            }
+            if (s.status === 'completed' && late.bookedHours) {
+              return `${lead}, so it's less than the ${late.bookedHours} h booked.`;
+            }
+            return `${lead}.`;
+          })();
+          const lateNoteEl = lateNote ? (
+            <div data-testid="visit-late-arrival" style={{ fontSize: 12, color: 'var(--text-tertiary)', lineHeight: 1.45, marginBottom: 10 }}>
+              {'\u23F1\uFE0E '}{lateNote}
+            </div>
+          ) : null;
           const st = statusColors[s.status] || { bg: 'var(--bg-primary)', color: 'var(--text-secondary)', label: s.status };
 
           // Parse condition tags
@@ -799,6 +825,7 @@ const VisitDetailModal = window.VisitDetailModal = ({ sessionId, role, onClose, 
                     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>You Earn</div>
                     <div style={{ fontSize: 28, fontWeight: 800, color: 'var(--role-color)', marginTop: 2 }}>${(cost.caregiverPayout || cost.total).toFixed(2)}</div>
                   </div>
+                  {lateNoteEl}
                   <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>Breakdown</div>
                   {cost.tierBreakdown?.map((t, i) => (
                     <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 3 }}>
@@ -836,6 +863,7 @@ const VisitDetailModal = window.VisitDetailModal = ({ sessionId, role, onClose, 
                     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Your Cost</div>
                     <div style={{ fontSize: 28, fontWeight: 800, color: 'var(--role-color)', marginTop: 2 }}>${((cost.familyTotal || cost.total) + tipAmount + tipCardFee).toFixed(2)}</div>
                   </div>
+                  {lateNoteEl}
                   <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>Breakdown</div>
                   {cost.tierBreakdown?.map((t, i) => (
                     <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 3 }}>
