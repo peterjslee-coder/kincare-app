@@ -7,7 +7,7 @@ build red.
 
 Hand-written sections (§3 "Where is…") are preserved across regeneration; edit those freely.
 
-Structure at last generation: 689 HTTP routes across 72 mounts ·
+Structure at last generation: 690 HTTP routes across 72 mounts ·
 132 `CREATE TABLE` statements · 17 background jobs · 47 socket events
 (18 with no client listener) · 77 push event types · 66 `window.__*` globals.
 
@@ -56,7 +56,7 @@ JSX is *not* compiled in the browser; Babel-standalone is not loaded. Editing an
 | `/api/care-intelligence` | `src/routes/careIntelligence.js` | 8 |  |
 | `/api/care-photos` | `src/routes/carePhotos.js` | 9 |  |
 | `/api/care-recipients` | `src/routes/careRecipients.js` | 27 |  |
-| `/api/care-tasks` | `src/routes/careTasks.js` | 10 |  |
+| `/api/care-tasks` | `src/routes/careTasks.js` | 11 |  |
 | `/api/care-teams` | `src/routes/careTeams.js` | 21 |  |
 | `/api/care-todos` | `src/routes/careTodos.js` | 5 |  |
 | `/api/care-tools` | `src/routes/careTools.js` | 1 |  |
@@ -357,7 +357,7 @@ State travels through `window`, not props. This table is the registry.
 | `window.__clearSessionActive` | app.js | 4 |
 | `window.__currentPage` | app.js | 2 |
 | `window.__currentRole` | app.js, HelpPage.js, MyAccount.js | 14 |
-| `window.__currentUserId` | app.js | 12 |
+| `window.__currentUserId` | app.js | 13 |
 | `window.__documentsTab` | Dashboard.js | 6 |
 | `window.__findWorkTab` | CaretakerHub.js | 4 |
 | `window.__flushUiPrefs` | uiPrefs.js | 1 |
