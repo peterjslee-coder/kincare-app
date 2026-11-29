@@ -1,6 +1,6 @@
 // ─── CaregiverCalendar — Weekly calendar with availability overlay + care requests ───
 // Green = available, Blue = booked session, Orange = care request, Red striped = blocked, Gray = off
-const CaregiverCalendar = window.CaregiverCalendar = ({ caregiverId, sessions, availRules, fetchAvailability, onLogVisit, earlyCheckInAllowed }) => {
+const CaregiverCalendar = window.CaregiverCalendar = ({ caregiverId, sessions, availRules, fetchAvailability, onLogVisit, earlyCheckInAllowed, onOpenVisit }) => {
   const [weekOffset, setWeekOffset] = useState(0);
   const [selectedDay, setSelectedDay] = useState(() => new Date());
   const [allSessions, setAllSessions] = useState([]);
@@ -707,8 +707,13 @@ const CaregiverCalendar = window.CaregiverCalendar = ({ caregiverId, sessions, a
               {selectedSessions.map((s, idx) => {
                 const cost = parseFloat(s.estimatedCost || s.estimated_cost || s.actual_cost || 0);
                 const name = s.recipientName || s.recipient_name || 'Client';
+                // v1.169.0 — a booked visit here was a dead card: no details, no way to ask for a
+                // change. Faith (11/29) could see her Dec 10 visit and do nothing with it. Tapping
+                // it now opens the same visit sheet Home uses, which carries "Change visit".
+                const canOpen = !!(onOpenVisit && s.id);
                 return (
-                  <div key={idx} style={{ padding: '10px 12px', background: 'var(--color-info-bg)', borderRadius: 8, marginBottom: 8, borderLeft: '3px solid #42a5f5' }}>
+                  <div key={idx} onClick={canOpen ? (e) => { if (e.target.closest && e.target.closest('button, a')) return; onOpenVisit(s.id); } : undefined}
+                    style={{ padding: '10px 12px', background: 'var(--color-info-bg)', borderRadius: 8, marginBottom: 8, borderLeft: '3px solid #42a5f5', cursor: canOpen ? 'pointer' : 'default' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <div>
                         <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-primary)' }}>
@@ -759,6 +764,12 @@ const CaregiverCalendar = window.CaregiverCalendar = ({ caregiverId, sessions, a
                             style: { padding: '4px 10px', background: 'var(--accent-color)', color: 'var(--text-on-primary)', border: 'none', borderRadius: 6, fontSize: 11, cursor: 'pointer', fontWeight: 700 }
                           }, 'Check In');
                         })()}
+                        {canOpen && (
+                          <button type="button" onClick={() => onOpenVisit(s.id)} style={{
+                            minHeight: 36, padding: '4px 10px', background: 'var(--bg-surface)', color: 'var(--role-color)', border: '1px solid var(--role-color)',
+                            borderRadius: 6, fontSize: 11, cursor: 'pointer', fontWeight: 700, fontFamily: 'inherit',
+                          }}>View / change</button>
+                        )}
                         {s.status === 'in_progress' && onLogVisit && (
                           <button onClick={() => onLogVisit({ ...s, action: 'check-out' })} style={{
                             padding: '4px 10px', background: 'var(--color-error)', color: 'var(--text-on-primary)', border: 'none',

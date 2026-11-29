@@ -31,6 +31,36 @@ const WINDOW_DAYS = 45;
 
 const ENTRIES = [
   {
+    id: "meds-line-opens-dose",
+    version: "1.169.0",
+    date: "2026-11-29",
+    audience: ["family"],
+    title: "Tap Meds today to change who gave a dose",
+    body: "The Meds today line on Home now opens the dose itself, even after it's checked off. Pick the right person and save, or mark it not taken yet.",
+    howTo: [
+      "On Home, tap Meds today",
+      "Under Who gave it?, pick the person",
+      "Tap Save",
+    ],
+    examples: ["Tina gave the 4 PM dose, not me", "Not taken yet — Mom spit it out"],
+    preview: "medsLineOpens",
+  },
+  {
+    id: "caregiver-calendar-up-top",
+    version: "1.169.0",
+    date: "2026-11-29",
+    audience: ["caregiver"],
+    title: "Your calendar is right under Up next, and every visit opens",
+    body: "Your calendar now sits just below your next 24 hours on Home, instead of at the very bottom. Tap any booked visit on it to see the details and ask the family for a different time.",
+    howTo: [
+      "On Home, scroll past Up next to Your calendar",
+      "Tap a day, then tap the visit (or View / change)",
+      "Tap Change visit to ask for a new start or end time",
+    ],
+    examples: ["End at 1:30 instead of 2:00 on Thursday", "Show all 18 visits, or Collapse the list"],
+    preview: "caregiverCalendarTop",
+  },
+  {
     id: "late-checkin-explained",
     version: "1.168.0",
     date: "2026-11-29",

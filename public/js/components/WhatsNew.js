@@ -523,6 +523,27 @@ const WN_PREVIEWS = {
   // v1.161.0 — the caller's picture fills her tablet
   // v1.166.0 — lost mode
   // v1.168.0 — a late start, explained
+  // v1.169.0 — Meds today opens the dose; change who gave it
+  medsLineOpens: () => (
+    <div style={{ ...wnCard, padding: 10, fontSize: 11, color: 'var(--text-primary)' }}>
+      <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 6 }}>Who gave it?</div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <span style={{ padding: '3px 10px', borderRadius: 12, border: '1px solid var(--border-color)' }}>Me</span>
+        <span style={{ padding: '3px 10px', borderRadius: 12, border: '2px solid var(--role-color)', color: 'var(--role-color)', fontWeight: 700 }}>Tina S.</span>
+      </div>
+      <span style={{ display: 'block', marginTop: 8, background: 'var(--role-color)', color: 'var(--text-on-primary)', borderRadius: 8, padding: '5px 0', textAlign: 'center', fontWeight: 700 }}>Save</span>
+    </div>
+  ),
+  // v1.169.0 — the calendar under Up next; a booked visit opens
+  caregiverCalendarTop: () => (
+    <div style={{ ...wnCard, padding: 10, fontSize: 11, color: 'var(--text-primary)' }}>
+      <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 6 }}>{'\u{1F4C5}\uFE0E'} Your calendar</div>
+      <div style={{ padding: '6px 8px', background: 'var(--color-info-bg)', borderRadius: 6, borderLeft: '3px solid #42a5f5', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+        <span><b>Thu, Dec 10</b> {'\u00B7'} 8:00 AM {'\u00B7'} 6h</span>
+        <span style={{ border: '1px solid var(--role-color)', color: 'var(--role-color)', borderRadius: 6, padding: '2px 6px', fontWeight: 700, fontSize: 10 }}>View / change</span>
+      </div>
+    </div>
+  ),
   lateCheckinExplained: () => (
     <div style={{ ...wnCard, padding: 10, fontSize: 11, color: 'var(--text-primary)', textAlign: 'center' }}>
       <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>You Earn</div>
