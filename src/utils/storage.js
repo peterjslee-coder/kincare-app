@@ -186,4 +186,28 @@ async function deleteFileData(value) {
   }
 }
 
-module.exports = { isEnabled, isRemote, storeFileData, resolveFileData, deleteFileData, storageMode };
+/**
+ * v1.167.1 — many objects in as few calls as possible (S3 DeleteObjects takes up to 1000 keys).
+ * Pete, 11/28: "Reviewed — delete these" on 429 saved minutes was 858 one-at-a-time deletes,
+ * which ran past the app's 25-second deadline and showed "Could not reach the server".
+ * Best-effort like deleteFileData: never throws. Returns how many keys it sent.
+ */
+async function deleteFileDataMany(values) {
+  const keys = (values || []).filter(isRemote).map((v) => v.slice(MARKER.length));
+  if (!keys.length || !isEnabled()) return 0;
+  const { DeleteObjectsCommand } = require("@aws-sdk/client-s3");
+  for (let i = 0; i < keys.length; i += 1000) {
+    const chunk = keys.slice(i, i + 1000);
+    try {
+      await getClient().send(new DeleteObjectsCommand({
+        Bucket: process.env.R2_UPLOADS_BUCKET,
+        Delete: { Objects: chunk.map((Key) => ({ Key })), Quiet: true },
+      }));
+    } catch (err) {
+      console.warn("[storage] best-effort batch delete failed:", err.message);
+    }
+  }
+  return keys.length;
+}
+
+module.exports = { isEnabled, isRemote, storeFileData, resolveFileData, deleteFileData, deleteFileDataMany, storageMode };

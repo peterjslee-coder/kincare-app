@@ -304,7 +304,7 @@ const CaredForView = window.CaredForView = () => {
           background: 'var(--color-warning-bg)', border: '1px solid #ffe082',
           display: 'flex', alignItems: 'center', gap: '10px',
         }}>
-          <span style={{ fontSize: '20px' }}>\uD83D\uDD12</span>
+          <span style={{ fontSize: '20px' }}>🔒</span>
           <div style={{ flex: 1 }}>
             <div style={{ fontWeight: 600, fontSize: '13px', color: 'var(--color-warning)' }}>Managed Account</div>
             <div style={{ fontSize: '12px', color: 'var(--text-brown)', marginTop: '2px' }}>
@@ -320,7 +320,7 @@ const CaredForView = window.CaredForView = () => {
           background: 'var(--color-info-bg)', border: '1px solid #90caf9',
           display: 'flex', alignItems: 'center', gap: '10px',
         }}>
-          <span style={{ fontSize: '20px' }}>\uD83E\uDD1D</span>
+          <span style={{ fontSize: '20px' }}>🤝</span>
           <div style={{ flex: 1 }}>
             <div style={{ fontWeight: 600, fontSize: '13px', color: 'var(--color-info)' }}>Collaborative Care</div>
             <div style={{ fontSize: '12px', color: 'var(--text-slate)', marginTop: '2px' }}>
@@ -401,7 +401,7 @@ const CaredForView = window.CaredForView = () => {
               upcomingSessions.slice(0, 5).map(s => renderSessionCard(s, false))
             ) : (
               <div className="card" style={{ textAlign: 'center', padding: '28px 20px' }}>
-                <div style={{ fontSize: '32px', marginBottom: '8px' }}>\uD83D\uDCC5</div>
+                <div style={{ fontSize: '32px', marginBottom: '8px' }}>📅</div>
                 <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 12 }}>No upcoming sessions</div>
                 {canRequest && (
                   <button onClick={() => { if (window.__openRequestCareModal) window.__openRequestCareModal(); }}
@@ -416,7 +416,7 @@ const CaredForView = window.CaredForView = () => {
                 width: '100%', padding: '10px', background: 'none', border: '1px solid var(--border-color)',
                 borderRadius: 8, fontSize: 13, color: 'var(--role-color)', cursor: 'pointer', fontWeight: 600, marginTop: 4,
               }}>
-                View all on Calendar \u2192
+                View all on Calendar →
               </button>
             )}
           </div>
@@ -430,7 +430,7 @@ const CaredForView = window.CaredForView = () => {
                 </div>
                 <button onClick={() => setActiveTab('team')} style={{
                   background: 'none', border: 'none', color: 'var(--role-color)', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                }}>View All \u2192</button>
+                }}>View All →</button>
               </div>
               <div style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 4 }}>
                 {assignedCaregivers.slice(0, 4).map(cg => (
@@ -450,7 +450,7 @@ const CaredForView = window.CaredForView = () => {
                     </div>
                     {cg.rating && (
                       <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
-                        \u2B50 {Number(cg.rating).toFixed(1)}
+                        ⭐ {Number(cg.rating).toFixed(1)}
                       </div>
                     )}
                   </div>
@@ -484,13 +484,13 @@ const CaredForView = window.CaredForView = () => {
             <button onClick={() => setActiveTab('profile')} className="card" style={{
               padding: '16px', textAlign: 'center', border: 'none', cursor: 'pointer', background: 'var(--bg-card)',
             }}>
-              <div style={{ fontSize: 24, marginBottom: 4 }}>\uD83D\uDC8A</div>
+              <div style={{ fontSize: 24, marginBottom: 4 }}>💊</div>
               <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}>My Care Info</div>
             </button>
             <button onClick={() => setActiveTab('notes')} className="card" style={{
               padding: '16px', textAlign: 'center', border: 'none', cursor: 'pointer', background: 'var(--bg-card)',
             }}>
-              <div style={{ fontSize: 24, marginBottom: 4 }}>\uD83D\uDCDD</div>
+              <div style={{ fontSize: 24, marginBottom: 4 }}>📝</div>
               <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}>My Notes</div>
             </button>
           </div>
@@ -502,14 +502,14 @@ const CaredForView = window.CaredForView = () => {
         <div>
           {/* Month nav */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <button onClick={() => { setMonthOffset(m => m - 1); setSelectedDay(null); }} style={{ background: 'none', border: '1px solid var(--border-color)', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 14 }}>\u2190 Prev</button>
+            <button onClick={() => { setMonthOffset(m => m - 1); setSelectedDay(null); }} style={{ background: 'none', border: '1px solid var(--border-color)', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 14 }}>← Prev</button>
             <div style={{ textAlign: 'center' }}>
               <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>{monthName}</div>
               {monthOffset !== 0 && (
                 <button onClick={() => { setMonthOffset(0); setSelectedDay(null); }} style={{ background: 'none', border: 'none', color: 'var(--role-color)', fontSize: 12, cursor: 'pointer', fontWeight: 600, marginTop: 2 }}>Today</button>
               )}
             </div>
-            <button onClick={() => { setMonthOffset(m => m + 1); setSelectedDay(null); }} style={{ background: 'none', border: '1px solid var(--border-color)', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 14 }}>Next \u2192</button>
+            <button onClick={() => { setMonthOffset(m => m + 1); setSelectedDay(null); }} style={{ background: 'none', border: '1px solid var(--border-color)', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 14 }}>Next →</button>
           </div>
 
           {/* Legend */}
@@ -567,7 +567,7 @@ const CaredForView = window.CaredForView = () => {
             <div className="card" style={{ marginTop: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>{selectedDateLabel}</div>
-                <button onClick={() => setSelectedDay(null)} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: 'var(--text-muted)' }}>\u2715</button>
+                <button onClick={() => setSelectedDay(null)} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: 'var(--text-muted)' }}>✕</button>
               </div>
               {selectedDaySessions.length > 0 ? (
                 selectedDaySessions.map((s, idx) => {
@@ -577,7 +577,7 @@ const CaredForView = window.CaredForView = () => {
                       padding: '10px 12px', background: isRequested ? '#fff3e0' : '#e8f5e9',
                       borderRadius: 8, marginBottom: 8, borderLeft: `3px solid ${isRequested ? '#ffb74d' : '#66bb6a'}`,
                     }}>
-                      <div style={{ fontWeight: 600, fontSize: 14 }}>{formatTime12(s.scheduled_time || s.time)} \u00B7 {serviceLabel(s.service_type || s.serviceType)}</div>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>{formatTime12(s.scheduled_time || s.time)} · {serviceLabel(s.service_type || s.serviceType)}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
                         {s.duration_hours || s.durationHours || 2}h
                         {(s.caregiver_name || s.caregiverName) ? ` \u00B7 with ${s.caregiver_name || s.caregiverName}` : ''}
@@ -642,7 +642,7 @@ const CaredForView = window.CaredForView = () => {
                         </div>
                       )}
                     </div>
-                    <span style={{ fontSize: 18, color: 'var(--text-muted)', transform: isExpanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}>\u25BC</span>
+                    <span style={{ fontSize: 18, color: 'var(--text-muted)', transform: isExpanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}>▼</span>
                   </div>
 
                   {isExpanded && (
@@ -667,7 +667,7 @@ const CaredForView = window.CaredForView = () => {
                             border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, textDecoration: 'none',
                             display: 'inline-flex', alignItems: 'center', gap: 6,
                           }}>
-                            \uD83D\uDCDE Call
+                            📞 Call
                           </a>
                         )}
                         <button onClick={() => {
@@ -686,7 +686,7 @@ const CaredForView = window.CaredForView = () => {
             })
           ) : (
             <div className="card" style={{ textAlign: 'center', padding: '32px 20px' }}>
-              <div style={{ fontSize: '40px', marginBottom: '10px' }}>\uD83E\uDDD1\u200D\u2695\uFE0F</div>
+              <div style={{ fontSize: '40px', marginBottom: '10px' }}>🧑‍⚕️</div>
               <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 6 }}>No caregivers assigned yet</div>
               <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16 }}>
                 When you request care, we'll match you with qualified caregivers in your area.
@@ -703,7 +703,7 @@ const CaredForView = window.CaredForView = () => {
           {/* Care Preferences card */}
           {careProfile && careProfile.preferences && (
             <div className="card" style={{ marginTop: 16 }}>
-              <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>\u2728 My Care Preferences</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>✨ My Care Preferences</div>
               <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6 }}>{careProfile.preferences}</div>
             </div>
           )}
@@ -711,7 +711,7 @@ const CaredForView = window.CaredForView = () => {
           {/* Location */}
           {careProfile && (careProfile.locationCity || careProfile.locationState) && (
             <div className="card" style={{ marginTop: 8 }}>
-              <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>\uD83D\uDCCD Care Location</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>📍 Care Location</div>
               <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{[careProfile.locationCity, careProfile.locationState].filter(Boolean).join(', ')}</div>
             </div>
           )}
@@ -725,7 +725,7 @@ const CaredForView = window.CaredForView = () => {
             <React.Fragment>
               {canSee('healthConditions') && careProfile.healthConditions && careProfile.healthConditions.length > 0 && (
                 <div className="card" style={{ marginBottom: 12 }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>\uD83E\uDE7A Health Conditions</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>🩺 Health Conditions</div>
                   {careProfile.healthConditions.map((c, i) => (
                     <div key={i} style={{ padding: '6px 10px', background: 'var(--color-error-bg)', borderRadius: 6, marginBottom: 4, fontSize: 13, color: 'var(--text-primary)' }}>{c}</div>
                   ))}
@@ -733,7 +733,7 @@ const CaredForView = window.CaredForView = () => {
               )}
               {canSee('medications') && careProfile.medications && careProfile.medications.length > 0 && (
                 <div className="card" style={{ marginBottom: 12 }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>\uD83D\uDC8A Medications</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>💊 Medications</div>
                   {careProfile.medications.map((m, i) => (
                     <div key={i} style={{ padding: '6px 10px', background: 'var(--color-info-bg)', borderRadius: 6, marginBottom: 4, fontSize: 13, color: 'var(--text-primary)' }}>{m}</div>
                   ))}
@@ -741,7 +741,7 @@ const CaredForView = window.CaredForView = () => {
               )}
               {canSee('allergies') && careProfile.foodAllergies && careProfile.foodAllergies.length > 0 && (
                 <div className="card" style={{ marginBottom: 12 }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>\u26A0\uFE0F Food Allergies</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>⚠️ Food Allergies</div>
                   {careProfile.foodAllergies.map((a, i) => (
                     <div key={i} style={{ padding: '6px 10px', background: 'var(--color-warning-bg)', borderRadius: 6, marginBottom: 4, fontSize: 13, color: 'var(--color-warning)' }}>{a}</div>
                   ))}
@@ -749,23 +749,23 @@ const CaredForView = window.CaredForView = () => {
               )}
               {canSee('preferences') && careProfile.preferences && (
                 <div className="card" style={{ marginBottom: 12 }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>\u2728 Care Preferences</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>✨ Care Preferences</div>
                   <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6 }}>{careProfile.preferences}</div>
                 </div>
               )}
               {canSee('pets') && careProfile.pets && (
                 <div className="card" style={{ marginBottom: 12 }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>\uD83D\uDC3E Pets at Home</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>🐾 Pets at Home</div>
                   <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6 }}>{careProfile.pets}</div>
                 </div>
               )}
               {canSee('emergencyContact') && careProfile.emergencyContactName && (
                 <div className="card" style={{ marginBottom: 12 }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>\uD83C\uDD98 Emergency Contact</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>🆘 Emergency Contact</div>
                   <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>{careProfile.emergencyContactName}</div>
                   {careProfile.emergencyContactPhone && (
                     <a href={'tel:' + careProfile.emergencyContactPhone} style={{ fontSize: 13, color: 'var(--role-color)', textDecoration: 'none' }}>
-                      \uD83D\uDCDE {typeof formatPhone === 'function' ? formatPhone(careProfile.emergencyContactPhone) : careProfile.emergencyContactPhone}
+                      📞 {typeof formatPhone === 'function' ? formatPhone(careProfile.emergencyContactPhone) : careProfile.emergencyContactPhone}
                     </a>
                   )}
                 </div>
@@ -780,7 +780,7 @@ const CaredForView = window.CaredForView = () => {
             </React.Fragment>
           ) : (
             <div className="card" style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)' }}>
-              <div style={{ fontSize: '40px', marginBottom: '12px' }}>\uD83D\uDC8A</div>
+              <div style={{ fontSize: '40px', marginBottom: '12px' }}>💊</div>
               <div>Your care profile hasn't been filled in yet. You can update it in your Account settings.</div>
             </div>
           )}
@@ -868,7 +868,7 @@ const CaredForView = window.CaredForView = () => {
             );
           }) : (
             <div className="card" style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)' }}>
-              <div style={{ fontSize: '40px', marginBottom: '12px' }}>\uD83D\uDCDD</div>
+              <div style={{ fontSize: '40px', marginBottom: '12px' }}>📝</div>
               <div>No notes yet — write your first one above!</div>
             </div>
           )}

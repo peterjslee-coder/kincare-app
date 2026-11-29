@@ -2316,7 +2316,7 @@ const TuningPanel = ({ apiBase, v, reload }) => {
         {sc.marked ? `You've marked ${sc.marked}: ${sc.right} right, ${sc.notUp} counted wrongly, ${sc.missed} missed.` : 'Mark minutes below as right or wrong. When a pattern is clear, a suggestion shows up here for you to apply.'}
       </div>
       <div style={{ color: 'var(--text-secondary)', marginTop: 4 }}>
-        Now: a person counts at {Math.round((t.personMin || 0) * 100)}% sure \u00b7 movement near a person {t.motionNearPerson ? 'counts' : "doesn't count"} \u00b7 sound near a person {t.soundNearPerson ? 'counts' : "doesn't count"}
+        Now: a person counts at {Math.round((t.personMin || 0) * 100)}% sure {'\u00b7'} movement near a person {t.motionNearPerson ? 'counts' : "doesn't count"} {'\u00b7'} sound near a person {t.soundNearPerson ? 'counts' : "doesn't count"}
         {changed && <button type="button" disabled={busy} onClick={() => send({ reset: true }, 'Back to the starting settings')} style={{ marginLeft: 8, background: 'none', border: 'none', color: 'var(--accent-color)', fontWeight: 700, cursor: 'pointer', fontSize: 12.5, padding: 0 }}>Reset</button>}
       </div>
       {(v.suggestions || []).map((x) => (
@@ -2355,7 +2355,7 @@ const HubReview = window.HubReview = ({ hub: initial }) => {
     if (confirmText && !window.confirm(confirmText)) return;
     setBusy(true);
     try {
-      const r = await apiFetch(`${apiBase}/${path}`, { method: 'POST', body: JSON.stringify({}) });
+      const r = await apiFetch(`${apiBase}/${path}`, { method: 'POST', body: JSON.stringify({}), timeoutMs: 120000 });
       const d = await r.json().catch(() => ({}));
       if (r.ok) { showToast(done(d), 'success'); load(); } else showToast(d.error || 'That didn’t work', 'error');
     } catch { showToast('Could not reach the server', 'error'); }
