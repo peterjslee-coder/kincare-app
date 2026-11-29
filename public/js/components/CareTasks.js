@@ -59,9 +59,10 @@ const medOwnerLabel = window.medOwnerLabel = (occ) => {
 
 // One thin line: today's remaining doses and whose they are. Tapping scrolls to the dose's row,
 // where it is checked off. `onlyMine` is the caregiver's view: her doses only.
-const MedsLine = window.MedsLine = ({ groups, onlyMine, style }) => {
+const MedsLine = window.MedsLine = ({ groups, onlyMine, style, onOpen }) => {
   const meId = window.__currentUserId;
   const doses = [];
+  const groupOf = new Map();
   for (const g of groups || []) {
     for (const o of g.occurrences || []) {
       // v1.138.1 — done doses stay on the line with a check (Pete, 11/20: the line vanished once
@@ -69,6 +70,7 @@ const MedsLine = window.MedsLine = ({ groups, onlyMine, style }) => {
       if (o.task_type !== 'medication') continue;
       if (onlyMine && o.assigned_user_id !== meId) continue;
       doses.push(o);
+      groupOf.set(o.id, g);
     }
   }
   if (doses.length === 0) return null;
@@ -82,7 +84,12 @@ const MedsLine = window.MedsLine = ({ groups, onlyMine, style }) => {
     return m ? `${hh}:${String(m).padStart(2, '0')} ${ap}` : `${hh} ${ap}`;
   };
   const jump = () => {
-    const target = doses.find((o) => !isDone(o)) || doses[0];
+    const target = doses.find((o) => !isDone(o)) || doses[doses.length - 1];
+    // v1.169.0 — Pete, 11/29: "I click it and nothing happens." It only scrolled to the dose's
+    // row, and a dose already checked off has no row on Home (it folds away), so the tap went
+    // nowhere. Where the host can open the dose itself, it does: that sheet is where "who gave
+    // it" is changed. Scrolling stays as the fallback for hosts that pass nothing.
+    if (onOpen && groupOf.get(target.id)) { onOpen(target, groupOf.get(target.id)); return; }
     const el = document.querySelector(`[data-occ-id="${target.id}"]`);
     if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
@@ -201,8 +208,18 @@ const CareTaskNextUpRow = window.CareTaskNextUpRow = ({ occ, group, onQuickCheck
 // ─── Check-off sheet: who did it + optional note ───
 const CareTaskCheckSheet = window.CareTaskCheckSheet = ({ occ, group, onClose, onDone }) => {
   const { showToast } = useToast();
-  const [who, setWho] = useState({ kind: 'me' }); // {kind:'me'|'user'|'helper'|'other', id?, name?}
-  const [otherName, setOtherName] = useState('');
+  // v1.169.0 — a dose already given opens on whoever was recorded, so the sheet can correct it.
+  const alreadyDone = occ.status === 'done';
+  const [who, setWho] = useState(() => {
+    if (!alreadyDone) return { kind: 'me' };
+    if (occ.completed_by_user_id) return occ.completed_by_user_id === window.__currentUserId ? { kind: 'me' } : { kind: 'user', id: occ.completed_by_user_id };
+    if (occ.completed_by_name) {
+      const known = (group.helpers || []).some((h) => h.name === occ.completed_by_name);
+      return known ? { kind: 'helper', name: occ.completed_by_name } : { kind: 'other' };
+    }
+    return { kind: 'me' };
+  }); // {kind:'me'|'user'|'helper'|'other', id?, name?}
+  const [otherName, setOtherName] = useState(() => (alreadyDone && occ.completed_by_name && !(group.helpers || []).some((h) => h.name === occ.completed_by_name)) ? occ.completed_by_name : '');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const detail = careTaskDetail(occ);
@@ -224,6 +241,44 @@ const CareTaskCheckSheet = window.CareTaskCheckSheet = ({ occ, group, onClose, o
     const r = await CareTaskSync.write(occ.id, body);
     if (r.ok) { onDone(); onClose(); }
     else showToast(r.error, 'error');
+    setSaving(false);
+  };
+
+  // v1.169.0 — change who gave a dose that's already checked off. Status, time and note stay.
+  const saveWho = async () => {
+    if (saving) return;
+    const body = {};
+    if (who.kind === 'me') body.completed_by_user_id = myId;
+    if (who.kind === 'user') body.completed_by_user_id = who.id;
+    if (who.kind === 'helper') body.completed_by_name = who.name;
+    if (who.kind === 'other') {
+      if (!otherName.trim()) { showToast('Who gave it? Add a name or pick someone.', 'error'); return; }
+      body.completed_by_name = otherName.trim();
+    }
+    setSaving(true);
+    try {
+      const res = await apiFetch(`/api/care-tasks/occurrences/${occ.id}/done-by`, { method: 'POST', body: JSON.stringify(body) });
+      const d = res ? await res.json().catch(() => ({})) : {};
+      if (res?.ok) {
+        showToast('Updated who gave it', 'success');
+        if (typeof CareTaskSync !== 'undefined') CareTaskSync.announce(occ.id);
+        onDone(); onClose();
+      } else showToast(d.error || 'Couldn\u2019t change that', 'error');
+    } catch { showToast('Couldn\u2019t reach InPlace', 'error'); }
+    setSaving(false);
+  };
+  const undoCheck = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const res = await apiFetch(`/api/care-tasks/occurrences/${occ.id}/undo`, { method: 'POST' });
+      const d = res ? await res.json().catch(() => ({})) : {};
+      if (res?.ok) {
+        showToast('Marked not taken yet', 'success');
+        if (typeof CareTaskSync !== 'undefined') CareTaskSync.announce(occ.id);
+        onDone(); onClose();
+      } else showToast(d.error || 'Couldn\u2019t undo that', 'error');
+    } catch { showToast('Couldn\u2019t reach InPlace', 'error'); }
     setSaving(false);
   };
 
@@ -277,7 +332,12 @@ const CareTaskCheckSheet = window.CareTaskCheckSheet = ({ occ, group, onClose, o
           Today at {TimezoneHelper.formatTime(occ.occ_time || occ.due_time)} · for {group.recipientFirstName}{detail ? ` · ${detail}` : ''}
         </div>
 
-        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 8 }}>Who did it?</div>
+        {alreadyDone && (
+          <div data-testid="care-task-already-done" style={{ fontSize: 13, color: 'var(--color-success)', fontWeight: 600, marginTop: -8, marginBottom: 12 }}>
+            {'\u2713'} {occ.task_type === 'medication' ? 'Taken' : 'Done'}{occ.completed_at ? ` at ${new Date(occ.completed_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}. Pick someone else below to change who {occ.task_type === 'medication' ? 'gave it' : 'did it'}.
+          </div>
+        )}
+        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 8 }}>{alreadyDone && occ.task_type === 'medication' ? 'Who gave it?' : 'Who did it?'}</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
           <button style={chip(who.kind === 'me')} onClick={() => setWho({ kind: 'me' })}>Me</button>
           {(group.teamMembers || []).filter(m => m.id !== myId).map(m => (
@@ -295,6 +355,18 @@ const CareTaskCheckSheet = window.CareTaskCheckSheet = ({ occ, group, onClose, o
             style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border-color)', fontSize: 14, marginBottom: 6, background: 'var(--bg-surface)', color: 'var(--text-primary)', boxSizing: 'border-box' }} />
         )}
 
+        {alreadyDone ? (
+          <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
+            <button type="button" data-testid="care-task-save-who" disabled={saving} onClick={saveWho} style={{
+              flex: 1, padding: '13px 0', borderRadius: 12, border: 'none', background: 'var(--role-color)',
+              color: 'var(--text-on-primary)', fontSize: 15, fontWeight: 700, cursor: 'pointer', opacity: saving ? 0.6 : 1,
+            }}>Save</button>
+            <button type="button" disabled={saving} onClick={undoCheck} style={{
+              padding: '13px 18px', borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-surface)',
+              color: 'var(--text-secondary)', fontSize: 14, fontWeight: 600, cursor: 'pointer',
+            }}>{occ.task_type === 'medication' ? 'Not taken yet' : 'Not done yet'}</button>
+          </div>
+        ) : (<>
         <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', margin: '12px 0 8px' }}>Anything to note? <span style={{ fontWeight: 400, textTransform: 'none' }}>(optional — goes to care notes)</span></div>
         <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2}
           placeholder="e.g. Took it with dinner. Seemed calm tonight."
@@ -310,8 +382,9 @@ const CareTaskCheckSheet = window.CareTaskCheckSheet = ({ occ, group, onClose, o
             color: 'var(--text-secondary)', fontSize: 14, fontWeight: 600, cursor: 'pointer',
           }}>Skip today</button>
         </div>
+        </>)}
 
-        {handCandidates.length > 0 && (
+        {!alreadyDone && handCandidates.length > 0 && (
           <div data-testid="care-task-hand-off" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-light)' }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 8 }}>
               Not done yet? Hand it to{'\u2026'}
@@ -966,7 +1039,7 @@ const CaregiverTodayAtVisit = window.CaregiverTodayAtVisit = ({ recipientIds }) 
     <div data-testid="caregiver-today-at-visit" style={{ marginBottom: 16 }}>
       {todos}
       {/* v1.138.0 — her doses, one thin line (Pete, 81c2b623) */}
-      <MedsLine groups={groups} onlyMine />
+      <MedsLine groups={groups} onlyMine onOpen={(occ, group) => setTaskSheet({ occ, group })} />
       <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', margin: '4px 2px 8px' }}>{title}</div>
       {hasMeds && (
         <div style={{ fontSize: 12, color: 'var(--text-tertiary)', margin: '-4px 2px 8px' }}>

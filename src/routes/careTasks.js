@@ -754,6 +754,53 @@ router.post("/occurrences/:id/assign", async (req, res) => {
   }
 });
 
+// ─── POST /api/care-tasks/occurrences/:id/done-by ─── { completed_by_user_id | completed_by_name }
+// v1.169.0 — Pete, 11/29: "the 'meds today' ... to change who gave to mom doesn't go anywhere."
+// A dose already checked off could only be undone and re-checked, and the sheet that opened on it
+// sent a second check-off that 409'd and quietly changed nothing. This corrects WHO gave it and
+// leaves the status, the time and the note alone. Same gates as undo.
+router.post("/occurrences/:id/done-by", blockWhileImpersonating("change who did a care task"), async (req, res) => {
+  try {
+    const db = await getDb();
+    const occ = await db.prepare(`
+      SELECT o.*, t.care_recipient_id FROM care_task_occurrences o
+      JOIN care_tasks t ON o.task_id = t.id WHERE o.id = ?
+    `).get(req.params.id);
+    if (!occ) return res.status(404).json({ error: "Occurrence not found" });
+    const access = await hasAccess(db, occ.care_recipient_id, req.user.id);
+    if (!canCheckOff(access)) return res.status(403).json({ error: "Access denied" });
+    const gate = await visitDayGate(db, req.user.id, occ, access);
+    if (gate) return res.status(403).json({ error: gate });
+    if (occ.status !== "done") return res.status(409).json({ error: "This one isn't checked off yet" });
+
+    let byUserId = req.body?.completed_by_user_id || null;
+    let byName = (req.body?.completed_by_name || "").trim().slice(0, 80) || null;
+    if (byUserId && byName) byName = null;
+    if (!byUserId && !byName) byUserId = req.user.id;
+    if (byUserId) {
+      const memberAccess = await hasAccess(db, occ.care_recipient_id, byUserId);
+      if (!memberAccess || !(await onPickerFor(db, occ, byUserId))) return res.status(400).json({ error: "That person isn't on the care team" });
+    }
+    await db.prepare(`
+      UPDATE care_task_occurrences SET completed_by_user_id = ?, completed_by_name = ?, recorded_by = ?
+      WHERE id = ? AND status = 'done'
+    `).run(byUserId, byName, req.user.id, occ.id);
+    if (byName) {
+      await db.prepare(`
+        INSERT INTO care_task_helpers (id, care_recipient_id, name)
+        VALUES (?, ?, ?)
+        ON CONFLICT (care_recipient_id, name) DO UPDATE SET last_used_at = NOW()
+      `).run(uuid(), occ.care_recipient_id, byName);
+    }
+    const updated = await db.prepare("SELECT * FROM care_task_occurrences WHERE id = ?").get(occ.id);
+    return res.json({ occurrence: updated });
+  } catch (err) {
+    captureException(err);
+    console.error("Care task done-by error:", err.message);
+    return res.status(500).json({ error: "Failed to change who did it" });
+  }
+});
+
 router.post("/occurrences/:id/undo", blockWhileImpersonating("undo a care task"), async (req, res) => {
   try {
     const db = await getDb();

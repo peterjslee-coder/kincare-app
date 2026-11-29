@@ -570,6 +570,8 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
   }, []);
 
   const [expandedScheduledId, setExpandedScheduledId] = useState(null);
+  const [showAllScheduled, setShowAllScheduled] = useState(false); // v1.169.0
+  const [scheduledCollapsed, setScheduledCollapsed] = useState(false); // v1.169.0
 
   // Availability state
   const [availRules, setAvailRules] = useState([]);
@@ -3314,6 +3316,79 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
           window are NOT here; they are pinned at the top (v1.106.23). */}
       {renderUpNext(upNextSplit.rest, { pinned: false, tour: upNextSplit.rest.length > 0 })}
 
+      {/* v1.169.0 — the calendar sits right under Up next (Pete, 11/29: "below the next 24 hours
+          of appointments and visits ... obvious where their calendar is"). It was at the very bottom,
+          under Refer a Caregiver and Tips, and Faith could not find her Dec 10 visit. */}
+      <div ref={calendarRef} style={{ marginBottom: 16 }}>
+        <div data-tour="calendar" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 18, fontWeight: 800, color: 'var(--text-primary)', marginBottom: 10 }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--role-color)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></svg>
+          Your calendar
+        </div>
+        <CaregiverCalendar
+          caregiverId={profile.id}
+          sessions={sessions}
+          availRules={availRules}
+          fetchAvailability={fetchAvailability}
+          earlyCheckInAllowed={profile.earlyCheckInAllowed}
+          onOpenVisit={(id) => setVisitDetailSessionId(id)}
+          onLogVisit={(s) => {
+            if (s.action === 'check-in') {
+              // v1.106.48 — the mood question left check-in; nothing to reset here any more.
+              setCheckInNotes(null);
+              setCheckInLocation(null);
+              setLocationError(null);
+              // Request geolocation when check-in modal opens
+              // Skip GPS when admin is impersonating (test mode)
+              if (window.getImpersonationToken && window.getImpersonationToken()) {
+                setCheckInLocation({ lat: 0, lng: 0, accuracy: 0, testMode: true });
+              } else {
+                // v1.105.54 — was navigator.geolocation directly, whose callbacks NEVER
+                // fire in this webview (see getDeviceLocation): check-in location — the
+                // evidence that a caregiver was actually at the home — has never been
+                // captured on an iPhone. It sat at null with no error, which is exactly
+                // why nobody noticed. Now plugin-first, and it always answers.
+                getDeviceLocation({ timeoutMs: 8000 }).then(({ pos, reason, tried }) => {
+                  if (pos) {
+                    setCheckInLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy });
+                  } else {
+                    console.warn('Geolocation failed:', reason, tried);
+                    setLocationError(reason === 'denied'
+                      ? 'Location is off for InPlace — turn it on in Settings to record your arrival.'
+                      : "Couldn't get your location. You can still check in.");
+                  }
+                });
+              }
+              setCheckInSession(s);
+            } else if (s.action === 'check-out') {
+              beginCheckOut(s, () => {
+              setCheckOutMood([]);
+              setCheckOutTags([]);
+              setCheckOutCareFeedback('');
+              setCheckOutServiceFeedback('');
+              setCheckOutSummary('');
+              setCheckOutPhotos([]);
+              setCheckOutPhotoUrls(prev => { prev.forEach(u => URL.revokeObjectURL(u)); return []; });
+              setEarlyDepartureReason('');
+              setEarlyDepartureAcked(false);
+              setCheckOutLocation(null);
+              // Capture GPS at check-out (skip in test mode)
+              if (window.getImpersonationToken && window.getImpersonationToken()) {
+                setCheckOutLocation({ lat: 0, lng: 0, accuracy: 0, testMode: true });
+              } else {
+                // v1.105.54 — same fix as check-in above.
+                getDeviceLocation({ timeoutMs: 8000 }).then(({ pos }) => {
+                  if (pos) setCheckOutLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy });
+                });
+              }
+              setCheckOutSession(s);
+              });
+            } else {
+              setVisitLogSession(s);
+            }
+          }}
+        />
+      </div>
+
       {/* Find Work — shows available jobs */}
       {bgCheckPaid && (() => {
         // Filter out jobs caregiver already has a pending proposal on (shown in My Proposals)
@@ -3527,10 +3602,18 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
 
         return (
           <div style={{ marginBottom: 16 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 10 }}>
-              Scheduled
-            </div>
-            {sorted.slice(0, 5).map(s => {
+            {/* v1.169.0 — Pete, 11/29: "add a collapse button on the list of appointments". */}
+            <button type="button" aria-expanded={!scheduledCollapsed} onClick={() => setScheduledCollapsed(v => !v)}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', minHeight: 44, padding: 0, marginBottom: 6, background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                Scheduled {'\u00B7'} {sorted.length}
+              </span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, fontWeight: 700, color: 'var(--role-color)' }}>
+                {scheduledCollapsed ? 'Expand' : 'Collapse'}
+                <span aria-hidden="true" style={{ display: 'inline-block', transform: scheduledCollapsed ? 'none' : 'rotate(180deg)', transition: 'transform 0.2s' }}>{'\u25BC'}</span>
+              </span>
+            </button>
+            {!scheduledCollapsed && (showAllScheduled ? sorted : sorted.slice(0, 5)).map(s => {
               const sDate = (s.date || s.scheduled_date || '').split('T')[0];
               const tz = s.timezone || TimezoneHelper.DEFAULT_TZ;
               const now = TimezoneHelper.getNow(tz);
@@ -3640,11 +3723,13 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
                 </div>
               );
             })}
-            {sorted.length > 5 && (
+            {!scheduledCollapsed && sorted.length > 5 && (
               <div style={{ textAlign: 'center', padding: '8px' }}>
-                <span onClick={() => setActiveTab('schedule')} style={{ fontSize: 13, color: 'var(--role-color)', fontWeight: 600, cursor: 'pointer' }}>
-                  View all {sorted.length} sessions {'\u2192'}
-                </span>
+                {/* v1.169.0 — this called setActiveTab('schedule'), the tab Home already is, so
+                    it did nothing. Faith had 18 visits and could only ever reach the first 5. */}
+                <button type="button" onClick={() => setShowAllScheduled(v => !v)} style={{ minHeight: 44, padding: '0 16px', background: 'none', border: '1px solid var(--role-color)', borderRadius: 10, fontSize: 14, color: 'var(--role-color)', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                  {showAllScheduled ? 'Show fewer' : `Show all ${sorted.length} visits`}
+                </button>
               </div>
             )}
           </div>
@@ -4079,72 +4164,6 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
         </div>
       )}
 
-      {/* Calendar — always rendered */}
-      <div ref={calendarRef} style={{ marginBottom: 16 }}>
-        <div data-tour="calendar" style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 10 }}>📅 Calendar</div>
-        <CaregiverCalendar
-          caregiverId={profile.id}
-          sessions={sessions}
-          availRules={availRules}
-          fetchAvailability={fetchAvailability}
-          earlyCheckInAllowed={profile.earlyCheckInAllowed}
-          onLogVisit={(s) => {
-            if (s.action === 'check-in') {
-              // v1.106.48 — the mood question left check-in; nothing to reset here any more.
-              setCheckInNotes(null);
-              setCheckInLocation(null);
-              setLocationError(null);
-              // Request geolocation when check-in modal opens
-              // Skip GPS when admin is impersonating (test mode)
-              if (window.getImpersonationToken && window.getImpersonationToken()) {
-                setCheckInLocation({ lat: 0, lng: 0, accuracy: 0, testMode: true });
-              } else {
-                // v1.105.54 — was navigator.geolocation directly, whose callbacks NEVER
-                // fire in this webview (see getDeviceLocation): check-in location — the
-                // evidence that a caregiver was actually at the home — has never been
-                // captured on an iPhone. It sat at null with no error, which is exactly
-                // why nobody noticed. Now plugin-first, and it always answers.
-                getDeviceLocation({ timeoutMs: 8000 }).then(({ pos, reason, tried }) => {
-                  if (pos) {
-                    setCheckInLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy });
-                  } else {
-                    console.warn('Geolocation failed:', reason, tried);
-                    setLocationError(reason === 'denied'
-                      ? 'Location is off for InPlace — turn it on in Settings to record your arrival.'
-                      : "Couldn't get your location. You can still check in.");
-                  }
-                });
-              }
-              setCheckInSession(s);
-            } else if (s.action === 'check-out') {
-              beginCheckOut(s, () => {
-              setCheckOutMood([]);
-              setCheckOutTags([]);
-              setCheckOutCareFeedback('');
-              setCheckOutServiceFeedback('');
-              setCheckOutSummary('');
-              setCheckOutPhotos([]);
-              setCheckOutPhotoUrls(prev => { prev.forEach(u => URL.revokeObjectURL(u)); return []; });
-              setEarlyDepartureReason('');
-              setEarlyDepartureAcked(false);
-              setCheckOutLocation(null);
-              // Capture GPS at check-out (skip in test mode)
-              if (window.getImpersonationToken && window.getImpersonationToken()) {
-                setCheckOutLocation({ lat: 0, lng: 0, accuracy: 0, testMode: true });
-              } else {
-                // v1.105.54 — same fix as check-in above.
-                getDeviceLocation({ timeoutMs: 8000 }).then(({ pos }) => {
-                  if (pos) setCheckOutLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy });
-                });
-              }
-              setCheckOutSession(s);
-              });
-            } else {
-              setVisitLogSession(s);
-            }
-          }}
-        />
-      </div>
 
       </div>{/* end tabContentRef wrapper */}
 
