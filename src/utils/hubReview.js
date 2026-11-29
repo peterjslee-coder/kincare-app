@@ -76,10 +76,13 @@ async function deleteClips(db, careRecipientId, opts) {
     `SELECT id, photo_ref, audio_ref FROM hub_review_clips WHERE care_recipient_id = ?
       ${expiredOnly ? "AND expires_at <= NOW()" : ""} ${before ? "AND taken_at <= ?" : ""}`
   ).all(...[careRecipientId, ...(before ? [before] : [])]);
-  for (const r of rows) {
-    await S.deleteFileData(r.photo_ref);
-    await S.deleteFileData(r.audio_ref);
-    await db.prepare("DELETE FROM hub_review_clips WHERE id = ?").run(r.id);
+  // v1.167.1 — in batches: one storage call and one row delete per 500 minutes, not three
+  // round trips per minute (429 minutes timed out). Objects go first, so a row is never
+  // removed while its picture or sound is still stored.
+  for (let i = 0; i < rows.length; i += 500) {
+    const chunk = rows.slice(i, i + 500);
+    await S.deleteFileDataMany(chunk.flatMap((r) => [r.photo_ref, r.audio_ref]));
+    await db.prepare("DELETE FROM hub_review_clips WHERE id = ANY(?)").run(chunk.map((r) => r.id));
   }
   return rows.length;
 }

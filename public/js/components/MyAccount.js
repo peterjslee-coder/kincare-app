@@ -2277,7 +2277,7 @@ const MyAccount = window.MyAccount = ({ setCurrentUser, onNavigate }) => {
                   {checkrEvidence && checkrEvidence.submittedAt
                     ? `Checkr confirmed it received your form on ${new Date(checkrEvidence.submittedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. `
                     : 'Checkr is running your check. '}
-                  Checks usually take 2\u20135 business days. There's nothing you need to do.
+                  Checks usually take 2–5 business days. There's nothing you need to do.
                 </p>
               </div>
             ) : checkrError ? (

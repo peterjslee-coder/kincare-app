@@ -500,7 +500,7 @@ const RegisterPage = window.RegisterPage = ({ onLogin, onNavigate, prefilledEmai
       <div className="register-container">
         {sandboxMode && (
           <div style={{ position: 'fixed', top: 0, left: 0, right: 0, background: 'var(--color-warning)', color: 'var(--text-on-primary)', textAlign: 'center', padding: '6px', fontSize: '13px', fontWeight: 700, zIndex: 9999, letterSpacing: '0.5px' }}>
-            SANDBOX MODE \u2014 no accounts will be created
+            SANDBOX MODE — no accounts will be created
           </div>
         )}
         <div className="register-card" style={{ maxWidth: '480px', marginTop: sandboxMode ? '40px' : undefined }}>

@@ -2351,7 +2351,7 @@ const AdminPanel = window.AdminPanel = ({ currentUser }) => {
                   )}
                   {isAwaitingResponse && !isFlagged && !hasQuestions && (
                     <div style={{ fontSize: 12, color: 'var(--color-warning)', fontWeight: 600, marginTop: 2 }}>
-                      {'\u{1F4E7}'} Outreach email sent to {a.outreach_sent_to} \u2014 no response yet
+                      {'\u{1F4E7}'} Outreach email sent to {a.outreach_sent_to} — no response yet
                     </div>
                   )}
                   {isPendingAttestation && (
@@ -2403,7 +2403,7 @@ const AdminPanel = window.AdminPanel = ({ currentUser }) => {
                     </div>
                   )}
                   <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                    {cg.completed_count || 0} completed sessions \u00B7 {cg.no_show_count || 0} no-shows \u00B7 Rating: {cg.rating_avg ? Number(cg.rating_avg).toFixed(1) : 'n/a'}
+                    {cg.completed_count || 0} completed sessions · {cg.no_show_count || 0} no-shows · Rating: {cg.rating_avg ? Number(cg.rating_avg).toFixed(1) : 'n/a'}
                   </div>
                 </div>
               </div>
@@ -4965,7 +4965,7 @@ const AdminPanel = window.AdminPanel = ({ currentUser }) => {
                     <div key={i} style={{ padding: '8px 14px', borderBottom: i < (secDashboard.topActions || []).length - 1 ? '1px solid #f5f5f5' : 'none', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ fontSize: 13, fontWeight: 500 }}>{a.action.replace(/_/g, ' ')}</span>
                       <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                        <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{a.unique_users} users \u00B7 {a.unique_ips} IPs</span>
+                        <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{a.unique_users} users · {a.unique_ips} IPs</span>
                         <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--role-color)', minWidth: 30, textAlign: 'right' }}>{a.count}</span>
                       </div>
                     </div>
@@ -5093,7 +5093,7 @@ const AdminPanel = window.AdminPanel = ({ currentUser }) => {
                         <span style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{new Date(entry.created_at).toLocaleString()}</span>
                       </div>
                       <div style={{ color: 'var(--text-tertiary)', marginTop: 2 }}>
-                        {entry.user_email || 'anonymous'} \u00B7 {entry.ip_address} \u00B7 HTTP {det.statusCode || '?'} \u00B7 {det.durationMs || 0}ms
+                        {entry.user_email || 'anonymous'} · {entry.ip_address} · HTTP {det.statusCode || '?'} · {det.durationMs || 0}ms
                       </div>
                     </div>
                   );

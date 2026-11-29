@@ -324,7 +324,7 @@ const FamilyPayments = window.FamilyPayments = () => {
           {payoutStatus.onboarded ? (
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', background: 'var(--bg-primary)', borderRadius: 8, marginBottom: 10 }}>
-                <span style={{ fontSize: 22 }}>\uD83C\uDFE6</span>
+                <span style={{ fontSize: 22 }}>🏦</span>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{payoutStatus.bankLabel || 'Bank account connected'}</div>
               </div>
               <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>{'When someone reimburses you and chooses \u201cDirect deposit through InPlace,\u201d the money lands here in ~1\u20133 business days \u2014 no Venmo or waiting.'}</p>
@@ -509,7 +509,7 @@ const FamilyPayments = window.FamilyPayments = () => {
       {myReimbursements.length > 0 && (
         <div className="card" style={{ marginTop: 16 }}>
           <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>\uD83D\uDCB5 My Reimbursements</span>
+            <span>💵 My Reimbursements</span>
             <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 400 }}>full ledger lives on the care team page</span>
           </div>
           {myReimbursements.map((r) => (
