@@ -209,11 +209,20 @@ describe("noticing when she is up", () => {
     expect(first.nights[6].day).toBe("2026-11-13");
     expect(first.more).toBe(true);
     const n = first.nights[0];
-    expect(n.up).toEqual([[180, 300, true], [540, 600, true]]); // minutes after 6 PM
+    expect(n.up).toEqual([[180, 300, true, "seen"], [540, 600, true, "seen"]]); // minutes after 6 PM, how sure
     expect(n.notWatching).toEqual([]);
     expect(n.upMinutes).toBe(180);
     expect(n.story).toMatch(/^Betty was awake until about 11 PM, then up again from about 3 AM to 4 AM\.$/);
     expect(n.entries.map((e) => e.kind)).toEqual(["quiet", "up", "quiet", "up", "quiet"]);
+
+    // v1.170.0 — a stretch nobody was seen in: heard talking, striped on the bar, and said so.
+    await db.prepare("UPDATE hub_awake SET person_minutes = 0, motion_minutes = 0, talk_minutes = 5 WHERE care_recipient_id = ? AND started_at = ?").run(recipientId, at("2026-11-20", "03:00"));
+    const heard = (await nights(db, recipientId, "Betty", tz, { now })).nights[0];
+    expect(heard.up).toEqual([[180, 300, true, "seen"], [540, 600, false, "heard"]]);
+    expect(heard.story).toMatch(/^Betty was awake until about 11 PM, then up again from about 3 AM to 4 AM \(heard, not seen\)\.$/);
+    await db.prepare("UPDATE hub_awake SET person_minutes = 0, talk_minutes = 0, activity_minutes = 4 WHERE care_recipient_id = ? AND started_at = ?").run(recipientId, at("2026-11-20", "03:00"));
+    expect((await nights(db, recipientId, "Betty", tz, { now })).nights[0].up[1][3]).toBe("sounds");
+    await db.prepare("UPDATE hub_awake SET person_minutes = 10, activity_minutes = 0 WHERE care_recipient_id = ? AND started_at = ?").run(recipientId, at("2026-11-20", "03:00"));
 
     const older = await nights(db, recipientId, "Betty", tz, { now, beforeDay: first.nights[6].day });
     expect(older.nights.map((x) => x.day)).toEqual(["2026-11-12", "2026-11-11", "2026-11-10"]);
@@ -346,43 +355,52 @@ describe("noticing when she is up", () => {
   });
 
   // v1.167.0 — "I want to be able to train the system." ... "Suggest and confirm."
-  test("Hub check: marks, a suggestion, Apply, and the awake rule follows it", async () => {
+  test("Hub check (v1.170.0 tiers): four marks, a per-tier score, a suggestion, Apply, and the awake rule follows it", async () => {
     const admin = await h.createUser({ firstName: "Ad", lastName: "Min2", isAdmin: true });
     await db.prepare("UPDATE users SET is_admin = 1 WHERE id = ?").run(admin.user.id);
     const A = (r) => r.set(h.auth(admin.token));
-    // Seven minutes it counted for sound near a person; mark them wrong.
+    await db.prepare("DELETE FROM hub_review_marks WHERE care_recipient_id = ?").run(recipientId);
+    // Seven minutes it counted for talking the camera couldn't see; five were really the TV.
     const ids = [];
     for (let i = 0; i < 7; i++) {
       const id = uuid(); ids.push(id);
       await db.prepare("INSERT INTO hub_review_clips (id, care_recipient_id, counted, signals, expires_at) VALUES (?, ?, TRUE, ?, NOW() + INTERVAL '72 hours')")
-        .run(id, recipientId, JSON.stringify({ person: false, voiceSeconds: 40 }));
-      expect((await A(h.request.post(`/api/admin/hub-check/${recipientId}/clips/${id}/mark`).send({ verdict: "not_up" }))).body.mark).toBe("not_up");
+        .run(id, recipientId, JSON.stringify({ person: false, tier: "talking", sound: { checks: 6, talk: 3, media: 1, activity: 0 } }));
+      const verdict = i < 5 ? "tv" : "up";
+      expect((await A(h.request.post(`/api/admin/hub-check/${recipientId}/clips/${id}/mark`).send({ verdict }))).body.mark).toBe(verdict);
     }
-    // A mark that doesn't fit the minute is refused.
-    expect((await A(h.request.post(`/api/admin/hub-check/${recipientId}/clips/${ids[0]}/mark`).send({ verdict: "missed" }))).status).toBe(400);
+    // An unknown mark is refused, and doesn't erase the one already there.
+    expect((await A(h.request.post(`/api/admin/hub-check/${recipientId}/clips/${ids[0]}/mark`).send({ verdict: "right-ish" }))).status).toBe(400);
     const v = await A(h.request.get(`/api/admin/hub-check/${recipientId}`));
-    expect(v.body.score).toMatchObject({ marked: 7, notUp: 7 });
-    expect(v.body.clips.find((c) => c.id === ids[0]).mark).toBe("not_up");
-    const sug = v.body.suggestions.find((x) => x.key === "soundNearPerson");
-    expect(sug.change).toEqual({ soundNearPerson: false });
+    expect(v.body.score).toMatchObject({ marked: 7, right: 2, wrong: 5 });
+    expect(v.body.tiers).toEqual([expect.objectContaining({ tier: "talking", marked: 7, up: 2, tv: 5 })]);
+    expect(v.body.clips.find((c) => c.id === ids[0]).mark).toBe("tv");
+    const sug = v.body.suggestions.find((x) => x.key === "talkingCounts");
+    expect(sug.change).toEqual({ talkingCounts: false });
     // Nothing changed until Apply.
-    expect(v.body.tuning.soundNearPerson).toBe(true);
+    expect(v.body.tuning.talkingCounts).toBe(true);
     // Family settings can't set it.
-    await h.request.put(`/api/care-recipients/${recipientId}/simple-mode`).set(h.auth(leader.token)).send({ hub: { tuning: { soundNearPerson: false } } });
-    expect((await A(h.request.get(`/api/admin/hub-check/${recipientId}`))).body.tuning.soundNearPerson).toBe(true);
-    const applied = await A(h.request.post(`/api/admin/hub-check/${recipientId}/tuning`).send({ change: sug.change }));
-    expect(applied.body.tuning).toMatchObject({ soundNearPerson: false, motionNearPerson: true });
-    // The awake rule follows it: sound near a recent person no longer counts; movement still does.
+    await h.request.put(`/api/care-recipients/${recipientId}/simple-mode`).set(h.auth(leader.token)).send({ hub: { tuning: { talkingCounts: false } } });
+    expect((await A(h.request.get(`/api/admin/hub-check/${recipientId}`))).body.tuning.talkingCounts).toBe(true);
+    // Before Apply: talking that isn't TV counts, and says its tier.
     await db.prepare("DELETE FROM hub_awake WHERE care_recipient_id = ?").run(recipientId);
     const post = (b) => h.request.post(`/api/drop-in/${recipientId}/awake`).set(h.auth(mom.token)).send(b);
-    expect((await post({ person: true })).body.recorded).toBe(true);
-    expect((await post({ voiceSeconds: 40, person: false })).body.recorded).toBe(false);
-    expect((await post({ motion: true, person: false })).body.recorded).toBe(true);
+    const talk = { person: false, voiceSeconds: 40, sound: { checks: 6, talk: 3, media: 0, activity: 0 } };
+    expect((await post(talk)).body).toMatchObject({ recorded: true, tier: "talking" });
+    expect((await post({ person: false, voiceSeconds: 40, sound: { checks: 6, talk: 2, media: 4, activity: 0 } })).body).toMatchObject({ recorded: false, tier: "nothing" });
+    expect((await post({ person: false, sound: { checks: 6, talk: 0, media: 0, activity: 3 } })).body).toMatchObject({ recorded: false, tier: "activity" });
+    const row = await db.prepare("SELECT talk_minutes, activity_minutes, person_minutes FROM hub_awake WHERE care_recipient_id = ?").get(recipientId);
+    expect(row).toMatchObject({ talk_minutes: 1, activity_minutes: 0, person_minutes: 0 });
+    const applied = await A(h.request.post(`/api/admin/hub-check/${recipientId}/tuning`).send({ change: sug.change }));
+    expect(applied.body.tuning).toMatchObject({ talkingCounts: false, activityCounts: false });
+    // After: talking alone no longer counts; a person still does.
+    expect((await post(talk)).body).toMatchObject({ recorded: false, tier: "talking" });
+    expect((await post({ person: true })).body).toMatchObject({ recorded: true, tier: "seen" });
     // Marks outlive the clips.
     await A(h.request.post(`/api/admin/hub-check/${recipientId}/delete`).send({}));
     expect((await A(h.request.get(`/api/admin/hub-check/${recipientId}`))).body.score.marked).toBe(7);
     // Reset.
-    expect((await A(h.request.post(`/api/admin/hub-check/${recipientId}/tuning`).send({ reset: true }))).body.tuning.soundNearPerson).toBe(true);
+    expect((await A(h.request.post(`/api/admin/hub-check/${recipientId}/tuning`).send({ reset: true }))).body.tuning.talkingCounts).toBe(true);
   });
 
   test("withdrawing stops everything at once", async () => {

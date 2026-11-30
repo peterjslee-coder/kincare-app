@@ -58,7 +58,8 @@ router.get("/:id", async (req, res) => {
     const clips = await R.listClips(db, cr.id);
     const marks = await db.prepare("SELECT clip_id, verdict, counted, signals FROM hub_review_marks WHERE care_recipient_id = ? ORDER BY created_at").all(cr.id);
     const byClip = {};
-    for (const m of marks) if (m.clip_id) byClip[m.clip_id] = m.verdict;
+    const T0 = require("../utils/hubTuning");
+    for (const m of marks) if (m.clip_id) byClip[m.clip_id] = T0.verdictOf({ verdict: m.verdict, counted: !!m.counted });
     for (const c of clips) c.mark = byClip[c.id] || null;
     const T = require("../utils/hubTuning");
     const tuning = parseSimpleMode(cr.simple_mode).hub.tuning || T.cleanTuning(null);
@@ -123,9 +124,10 @@ router.post("/:id/delete", async (req, res) => {
 });
 
 // ─── v1.167.0 — marks and tuning (utils/hubTuning.js): suggest, then confirm ───
-const VERDICTS = new Set(["right", "not_up", "missed"]);
+// v1.170.0 — what the minute really was: Betty up, someone else, the TV, or nothing.
+const VERDICTS = new Set(require("../utils/hubTuning").VERDICTS);
 
-// POST /:id/clips/:clipId/mark { verdict: "right" | "not_up" | "missed" | null }
+// POST /:id/clips/:clipId/mark { verdict: "up" | "other" | "tv" | "nothing" | null }
 router.post("/:id/clips/:clipId/mark", async (req, res) => {
   try {
     const db = await getDb();
@@ -134,8 +136,6 @@ router.post("/:id/clips/:clipId/mark", async (req, res) => {
     const verdict = req.body && req.body.verdict;
     const clearing = verdict === null || verdict === undefined;
     if (!clearing && !VERDICTS.has(verdict)) return res.status(400).json({ error: "Unknown mark" });
-    // A minute it counted can't be "missed", and one it didn't count can't be "not up".
-    if ((verdict === "missed" && clip.counted) || (verdict === "not_up" && !clip.counted)) return res.status(400).json({ error: "That mark doesn't fit this minute" });
     // Only once the new mark is known to be good does the old one go.
     await db.prepare("DELETE FROM hub_review_marks WHERE clip_id = ?").run(clip.id);
     if (clearing) return res.json({ mark: null });
@@ -148,7 +148,7 @@ router.post("/:id/clips/:clipId/mark", async (req, res) => {
   }
 });
 
-// POST /:id/tuning { change: { personMin?, motionNearPerson?, soundNearPerson? } } | { reset: true }
+// POST /:id/tuning { change: { personMin?, motionNearPerson?, soundNearPerson?, talkingCounts?, activityCounts? } } | { reset: true }
 router.post("/:id/tuning", async (req, res) => {
   try {
     const db = await getDb();

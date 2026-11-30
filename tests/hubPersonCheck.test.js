@@ -47,9 +47,9 @@ test("the Hub only counts a minute on a person or a touch when the check is runn
   expect(phone).toMatch(/person: checking \? personSeen : null/);
   expect(phone).toMatch(/if \(known\.length && inKnownScreen\(\(j % 64\) \/ 64, Math\.floor\(j \/ 64\) \/ 48\)\) continue;/);
   const route = code("src/routes/dropIn.js");
-  expect(route).toMatch(/: \(person \|\| touches > 0 \|\| \(near && personRecently\)\);/);
-  // v1.167.0 — "near" is movement or sound, each only if the confirmed tuning still allows it.
-  expect(route).toMatch(/const near = \(motion && tuning\.motionNearPerson\) \|\| \(talking && tuning\.soundNearPerson\);/);
+  // v1.170.0 — the rule itself lives in utils/hubTuning.tierOf (tests/hubTuning.test.js): a
+  // person or a touch always counts, movement only right after a person, sound by its tier.
+  expect(route).toMatch(/const \{ tier, counts: awake \} = HT\.tierOf\(\{ person, touches, motion, voiceSeconds: voice, sound \}, \{ personRecently, tuning \}\);/);
 });
 
 test("nothing from the camera leaves the tablet but yes/no and counts", () => {
@@ -58,4 +58,11 @@ test("nothing from the camera leaves the tablet but yes/no and counts", () => {
   const body = phone.match(/const body = \{ motion, voiceSeconds: Math\.round\(voiceSec\), touches, person: [^}]*\};/);
   expect(body).not.toBeNull();
   expect(body[0]).not.toMatch(/seen|boxes|image|frame|toDataURL/);
+});
+
+test("v1.170.0 — the sound check sends counts each minute; its labels only with a checked minute", () => {
+  const { code } = require("./helpers/source");
+  const phone = code("public/js/components/RecipientPhone.js");
+  expect(phone).toMatch(/const sound = heard \? \{ checks: heard\.checks, talk: heard\.talk, media: heard\.media, activity: heard\.activity \} : null;/);
+  expect(phone).toMatch(/if \(on\) sendClip\(\{ \.\.\.body, heard: top, tier: d\.tier \|\| null \}, d\.recorded === true\);/);
 });

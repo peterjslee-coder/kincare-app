@@ -959,6 +959,11 @@ const VOICE_OVER_FLOOR = 2.2;    // speech-band loudness this many times the roo
 // the last few minutes (server, routes/dropIn.js). Movement inside any screen the detector has
 // found — remembered on this tablet, since a TV doesn't move — is ignored.
 const PERSON_CHECK_MS = 15000;
+// v1.170.0 — Pete, 11/29: a tiered "awake". Every 10 s the tablet hears the last 2 s of sound and
+// says what kind it was (public/js/hubSoundCheck.js): talking, TV or music, or a household sound
+// like dishes or a door. Only the counts leave the tablet; the server decides the tier.
+const SOUND_CHECK_MS = 10000;
+const SOUND_CLIP_SEC = 2;
 const HubAwake = ({ recipientId, personMin }) => {
   // v1.167.0 — the leader's confirmed tuning, read fresh by each check without restarting the camera.
   const personMinRef = React.useRef(personMin);
@@ -977,6 +982,7 @@ const HubAwake = ({ recipientId, personMin }) => {
     let prev = null, motion = false, voiceSec = 0, floor = null;
     let personSeen = false, detectTimer = null, detecting = false;
     let lastSeen = [], review = false, recorder = null, recTimer = null, lastAudio = null, recorderFailed = false;
+    let ring = null, ringAt = 0, ringFull = false, tap = null, mute = null, soundTimer = null, soundChecks = [], hearing = false;
     // Rolling ~15 s of sound, only while checking is on: a fresh recorder every 15 s, keeping the
     // newest finished piece (each piece is a whole file on its own).
     const startRecorder = () => {
@@ -1044,7 +1050,19 @@ const HubAwake = ({ recipientId, personMin }) => {
         if (Ctx && stream.getAudioTracks().length) {
           ctx = new Ctx();
           analyser = ctx.createAnalyser(); analyser.fftSize = 1024;
-          ctx.createMediaStreamSource(stream).connect(analyser);
+          const src = ctx.createMediaStreamSource(stream);
+          src.connect(analyser);
+          // v1.170.0 — the last few seconds of raw sound, in memory only, for the sound check.
+          try {
+            ring = new Float32Array(Math.round(ctx.sampleRate * SOUND_CLIP_SEC));
+            tap = ctx.createScriptProcessor(4096, 1, 1);
+            mute = ctx.createGain(); mute.gain.value = 0;
+            tap.onaudioprocess = (e) => {
+              const d = e.inputBuffer.getChannelData(0);
+              for (let i = 0; i < d.length; i += 1) { ring[ringAt] = d[i]; ringAt = (ringAt + 1) % ring.length; if (ringAt === 0) ringFull = true; }
+            };
+            src.connect(tap); tap.connect(mute); mute.connect(ctx.destination);
+          } catch { ring = null; }
         }
       } catch (e) {
         // No camera yet (the tablet app before 1.3) or permission refused: report once, then nothing.
@@ -1098,28 +1116,50 @@ const HubAwake = ({ recipientId, personMin }) => {
         detecting = false;
       };
       detectTimer = setInterval(runCheck, PERSON_CHECK_MS);
+      const runSound = async () => {
+        if (hearing || stopped || !ring || !ringFull || !window.HubSoundCheck) return;
+        hearing = true;
+        try {
+          const clip = new Float32Array(ring.length);
+          clip.set(ring.subarray(ringAt)); clip.set(ring.subarray(0, ringAt), ring.length - ringAt);
+          soundChecks.push(await window.HubSoundCheck.check(clip, ctx.sampleRate));
+        } catch (e) {
+          if (window.HubSoundCheck && window.HubSoundCheck.state() === 'failed') {
+            try { reportClientError(e, { page: 'hub-sound-check' }); } catch (_) { /* nothing */ }
+            clearInterval(soundTimer); soundTimer = null;
+          }
+        }
+        hearing = false;
+      };
+      soundTimer = setInterval(runSound, SOUND_CHECK_MS);
       setTimeout(runCheck, 3000);
       report = setInterval(() => {
         const touches = touchesRef.current; touchesRef.current = 0;
         // person: true/false only when the check is working; null tells the server to fall back.
         const checking = !!(window.HubPersonCheck && window.HubPersonCheck.state() === 'ready');
-        const body = { motion, voiceSeconds: Math.round(voiceSec), touches, person: checking ? personSeen : null, screens: known.length };
-        motion = false; voiceSec = 0; personSeen = false;
-        if (!body.motion && body.voiceSeconds < 10 && !body.touches && !body.person) return;
+        // v1.170.0 — sound: counts from the sound check, or null when it isn't running.
+        const hears = !!(window.HubSoundCheck && window.HubSoundCheck.state() === 'ready');
+        const heard = hears ? window.HubSoundCheck.summarize(soundChecks) : null;
+        const sound = heard ? { checks: heard.checks, talk: heard.talk, media: heard.media, activity: heard.activity } : null;
+        const body = { motion, voiceSeconds: Math.round(voiceSec), touches, person: checking ? personSeen : null, screens: known.length, sound };
+        const top = heard ? heard.top : [];
+        motion = false; voiceSec = 0; personSeen = false; soundChecks = [];
+        if (!body.motion && body.voiceSeconds < 10 && !body.touches && !body.person && !(sound && (sound.talk || sound.activity))) return;
         apiFetch(`/api/drop-in/${recipientId}/awake`, { method: 'POST', body: JSON.stringify(body) })
           .then((r) => (r && r.ok ? r.json() : null))
           .then((d) => {
             if (!d || stopped) return;
             const on = d.review === true;
             if (on !== review) { review = on; setReviewOn(on); if (on) startRecorder(); else stopRecorder(); }
-            if (on) sendClip(body, d.recorded === true);
+            if (on) sendClip({ ...body, heard: top, tier: d.tier || null }, d.recorded === true);
           })
           .catch(() => {});
       }, AWAKE_REPORT_MS);
     })();
     return () => {
       stopped = true;
-      clearInterval(tick); clearInterval(report); clearInterval(detectTimer);
+      clearInterval(tick); clearInterval(report); clearInterval(detectTimer); clearInterval(soundTimer);
+      try { tap && tap.disconnect(); mute && mute.disconnect(); } catch { /* gone */ }
       stopRecorder();
       try { stream && stream.getTracks().forEach((t) => t.stop()); } catch { /* gone */ }
       try { ctx && ctx.close(); } catch { /* gone */ }
@@ -2141,6 +2181,15 @@ const HubNowCard = ({ recipientId, name, cfg, hub, callHost, noteOn, noteUI }) =
   );
 };
 
+// v1.170.0 — Pete, 11/29: a tiered "awake". How sure each up stretch is: seen on camera (solid),
+// heard talking that wasn't the TV (striped), household sounds only (faint).
+const NIGHT_SURE_STYLE = {
+  seen: { background: '#1b7a3d' },
+  heard: { background: 'repeating-linear-gradient(45deg, #1b7a3d 0 3px, rgba(27,122,61,0.35) 3px 6px)' },
+  sounds: { background: 'rgba(27,122,61,0.35)' },
+};
+const NIGHT_SURE_LABEL = { seen: 'Up', heard: 'Heard talking', sounds: 'Household sounds' };
+
 const HubNights = ({ recipientId, name }) => {
   const [data, setData] = useState(null);
   const [more, setMore] = useState(false);
@@ -2181,7 +2230,7 @@ const HubNights = ({ recipientId, name }) => {
               <span style={{ width: 58, flexShrink: 0, fontSize: 12, color: 'var(--text-secondary)', textAlign: 'left' }}>{n.label}</span>
               <span style={{ position: 'relative', flex: 1, height: 16, borderRadius: 4, background: 'var(--bg-surface)', overflow: 'hidden', border: '1px solid var(--border-color)' }}>
                 {n.notWatching.map(([a, b], i) => <span key={'w' + i} style={{ position: 'absolute', top: 0, bottom: 0, left: pct(a), width: pct(b - a), background: 'repeating-linear-gradient(45deg, var(--border-color) 0 2px, transparent 2px 5px)' }} />)}
-                {n.up.map(([a, b], i) => <span key={'u' + i} style={{ position: 'absolute', top: 0, bottom: 0, left: pct(a), width: pct(Math.max(b - a, 4)), background: '#1b7a3d', borderRadius: 2 }} />)}
+                {n.up.map(([a, b, , sure], i) => <span key={'u' + i} data-sure={sure || 'seen'} style={{ position: 'absolute', top: 0, bottom: 0, left: pct(a), width: pct(Math.max(b - a, 4)), borderRadius: 2, ...NIGHT_SURE_STYLE[sure || 'seen'] }} />)}
               </span>
             </button>
             {openDay === n.day && (
@@ -2191,7 +2240,7 @@ const HubNights = ({ recipientId, name }) => {
                   <div key={i} style={{ display: 'flex', gap: 8 }}>
                     <span style={{ minWidth: 128, fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)' }}>{e.fromLabel}{'–'}{e.toLabel}</span>
                     <span style={{ color: e.kind === 'up' ? '#1b7a3d' : 'var(--text-secondary)', fontWeight: e.kind === 'up' ? 700 : 400 }}>
-                      {e.kind === 'up' ? `Up · ${[e.person && 'person seen', e.motion && 'movement', e.talking && 'talking', e.touches && 'touching the screen'].filter(Boolean).join(', ') || 'noticed'}`
+                      {e.kind === 'up' ? `${NIGHT_SURE_LABEL[e.sure || 'seen']} · ${[e.person && 'person seen', e.motion && 'movement', e.talking && 'talking', e.touches && 'touching the screen'].filter(Boolean).join(', ') || 'noticed'}`
                         : e.kind === 'quiet' ? 'Quiet (watching, nothing noticed)' : 'Not watching'}
                     </span>
                   </div>
@@ -2205,7 +2254,9 @@ const HubNights = ({ recipientId, name }) => {
         {ticks.map((t) => <span key={t}>{t}</span>)}
       </div>
       <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 8 }}>
-        <span><span style={{ display: 'inline-block', width: 10, height: 10, background: '#1b7a3d', borderRadius: 2, verticalAlign: -1 }} /> Up</span>
+        <span><span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, verticalAlign: -1, ...NIGHT_SURE_STYLE.seen }} /> Up, seen</span>
+        <span><span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, verticalAlign: -1, ...NIGHT_SURE_STYLE.heard }} /> Heard talking</span>
+        <span><span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, verticalAlign: -1, ...NIGHT_SURE_STYLE.sounds }} /> Household sounds</span>
         <span><span style={{ display: 'inline-block', width: 10, height: 10, background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 2, verticalAlign: -1 }} /> Quiet</span>
         <span><span style={{ display: 'inline-block', width: 10, height: 10, background: 'repeating-linear-gradient(45deg, var(--text-muted) 0 2px, transparent 2px 5px)', borderRadius: 2, verticalAlign: -1 }} /> Hub not watching</span>
       </div>
@@ -2266,7 +2317,8 @@ const ReviewMedia = ({ apiBase, clip }) => {
 };
 
 // v1.167.0 — Pete: "I want to be able to train the system." Marks feed utils/hubTuning.js.
-const ReviewMark = ({ apiBase, clip, onMarked }) => {
+// v1.170.0 — Pete, 11/29: what each minute REALLY was, in one tap, whatever the Hub decided.
+const ReviewMark = ({ apiBase, clip, name, onMarked }) => {
   const { showToast } = useToast();
   const [mark, setMark] = useState(clip.mark || null);
   const choose = async (verdict) => {
@@ -2277,23 +2329,22 @@ const ReviewMark = ({ apiBase, clip, onMarked }) => {
       if (r.ok) { setMark(d.mark); if (onMarked) onMarked(); } else showToast(d.error || "Couldn't save that", 'error');
     } catch { showToast('Could not reach the server', 'error'); }
   };
-  const opts = clip.counted
-    ? [['right', '\u2713 Right, up'], ['not_up', '\u2717 Wrongly counted']]
-    : [['right', '\u2713 Right, not up'], ['missed', '\u2717 Missed, was up']];
+  const opts = [['up', `${name || 'Them'} up`], ['other', 'Someone else'], ['tv', 'TV only'], ['nothing', 'Nothing']];
   return (
     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }} data-testid="review-mark">
       {opts.map(([v, label]) => (
-        <button key={v} type="button" onClick={() => choose(v)} aria-pressed={mark === v}
+        <button key={v} type="button" onClick={() => choose(v)} aria-pressed={mark === v} data-verdict={v}
           style={{ padding: '6px 10px', borderRadius: 8, fontSize: 12.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
-            border: `1px solid ${v === 'right' ? 'var(--color-success)' : 'var(--color-error)'}`,
-            background: mark === v ? (v === 'right' ? 'var(--color-success)' : 'var(--color-error)') : 'var(--bg-card)',
-            color: mark === v ? '#fff' : (v === 'right' ? 'var(--color-success)' : 'var(--color-error)') }}>{label}</button>
+            border: `1px solid ${v === 'up' ? 'var(--color-success)' : 'var(--border-color)'}`,
+            background: mark === v ? (v === 'up' ? 'var(--color-success)' : 'var(--text-secondary)') : 'var(--bg-card)',
+            color: mark === v ? '#fff' : (v === 'up' ? 'var(--color-success)' : 'var(--text-primary)') }}>{mark === v ? '\u2713 ' : ''}{label}</button>
       ))}
     </div>
   );
 };
 
 const TuningPanel = ({ apiBase, v, reload }) => {
+  const name = v.firstName || 'Them';
   const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
   const t = v.tuning || {};
@@ -2313,10 +2364,20 @@ const TuningPanel = ({ apiBase, v, reload }) => {
     <div data-testid="hub-tuning" style={{ border: '1px solid var(--border-color)', borderRadius: 10, padding: 10, margin: '10px 0', background: 'var(--bg-surface)', fontSize: 12.5 }}>
       <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>Teaching the Hub</div>
       <div style={{ color: 'var(--text-secondary)' }}>
-        {sc.marked ? `You've marked ${sc.marked}: ${sc.right} right, ${sc.notUp} counted wrongly, ${sc.missed} missed.` : 'Mark minutes below as right or wrong. When a pattern is clear, a suggestion shows up here for you to apply.'}
+        {sc.marked ? `You've marked ${sc.marked}: ${sc.right} right, ${sc.wrong || 0} counted wrongly, ${sc.missed} missed.` : `Mark what each minute below really was. When a pattern is clear, a suggestion shows up here for you to apply.`}
       </div>
+      {(v.tiers || []).length > 0 && (
+        <div data-testid="hub-tier-score" style={{ marginTop: 6, display: 'grid', gridTemplateColumns: 'auto auto', gap: '2px 12px', color: 'var(--text-secondary)' }}>
+          {v.tiers.map((x) => (
+            <React.Fragment key={x.tier}>
+              <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{x.label}</span>
+              <span>{name} up {x.up} of {x.marked}{x.other ? ` · someone else ${x.other}` : ''}{x.tv ? ` · TV ${x.tv}` : ''}{x.nothing ? ` · nothing ${x.nothing}` : ''}</span>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
       <div style={{ color: 'var(--text-secondary)', marginTop: 4 }}>
-        Now: a person counts at {Math.round((t.personMin || 0) * 100)}% sure {'\u00b7'} movement near a person {t.motionNearPerson ? 'counts' : "doesn't count"} {'\u00b7'} sound near a person {t.soundNearPerson ? 'counts' : "doesn't count"}
+        Now: a person counts at {Math.round((t.personMin || 0) * 100)}% sure {'\u00b7'} talking it can't see {t.talkingCounts ? 'counts' : "doesn't count"} {'\u00b7'} household sounds {t.activityCounts ? 'count' : "don't count"} {'\u00b7'} movement after a person is seen {t.motionNearPerson ? 'counts' : "doesn't count"}
         {changed && <button type="button" disabled={busy} onClick={() => send({ reset: true }, 'Back to the starting settings')} style={{ marginLeft: 8, background: 'none', border: 'none', color: 'var(--accent-color)', fontWeight: 700, cursor: 'pointer', fontSize: 12.5, padding: 0 }}>Reset</button>}
       </div>
       {(v.suggestions || []).map((x) => (
@@ -2336,8 +2397,12 @@ const describeSignals = (g) => {
   if (g.motion) out.push('movement');
   if (g.voiceSeconds) out.push(`sound ${g.voiceSeconds}s`);
   if (g.touches) out.push(`${g.touches} touch${g.touches === 1 ? '' : 'es'}`);
+  // v1.170.0 — what the sound check heard, as counts of its checks that minute.
+  if (g.sound && g.sound.checks) out.push(`heard: talking ${g.sound.talk}/${g.sound.checks}, TV or music ${g.sound.media}/${g.sound.checks}, household ${g.sound.activity}/${g.sound.checks}`);
+  else if (g.sound === null || g.sound === undefined) out.push('sound check off');
   return out.join(' · ');
 };
+const TIER_TEXT = { touch: 'Touched the Hub', seen: 'Seen on camera', talking: 'Heard talking', activity: 'Heard household sounds', near: 'Moving after being seen', nothing: 'Nothing that fits' };
 
 // Admin only (Pete, 11/26: "Put it in admin or something behind a passkey. I can review there.")
 const HubReview = window.HubReview = ({ hub: initial }) => {
@@ -2399,10 +2464,12 @@ const HubReview = window.HubReview = ({ hub: initial }) => {
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 6 }}>
                   {describeSignals(c.signals || {})}
+                  {c.signals && c.signals.tier && <div style={{ color: 'var(--text-primary)', fontWeight: 600 }} data-testid="clip-tier">{TIER_TEXT[c.signals.tier] || c.signals.tier}</div>}
                   {c.signals && c.signals.seen && c.signals.seen.length > 0 && <div style={{ color: 'var(--text-muted)' }}>The camera's guess: {c.signals.seen.join(', ')}</div>}
+                  {c.signals && c.signals.heard && c.signals.heard.length > 0 && <div style={{ color: 'var(--text-muted)' }}>What it heard: {c.signals.heard.join(', ')}</div>}
                 </div>
                 <ReviewMedia apiBase={apiBase} clip={c} />
-                <ReviewMark apiBase={apiBase} clip={c} onMarked={load} />
+                <ReviewMark apiBase={apiBase} clip={c} name={v.firstName} onMarked={load} />
               </div>
             ))}
           </div>

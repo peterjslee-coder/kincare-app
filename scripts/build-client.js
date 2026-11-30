@@ -116,6 +116,7 @@ const scripts = [
   // the TV counted (Pete, 11/25-27). tests/buildIncludesEveryClientFile.test.js now fails if a
   // file under public/js is left out.
   "js/hubPersonCheck.js",
+  "js/hubSoundCheck.js",
   "js/components/RecipientPhone.js", // v1.129.4 — a care recipient's own sign-in + simple phone screen; CareTeamManage and CaredForView render it
   "js/components/CareTeamManage.js",
   "js/components/CareTeamPage.js",
