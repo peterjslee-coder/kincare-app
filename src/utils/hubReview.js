@@ -124,6 +124,11 @@ async function saveClip(db, careRecipientId, { photo, audio, counted, signals })
     sound: require("./hubTuning").cleanSound(signals && signals.sound),
     heard: Array.isArray(signals && signals.heard) ? signals.heard.slice(0, 4).map((x) => String(x).slice(0, 60)) : [],
     tier: require("./hubTuning").TIERS.includes(signals && signals.tier) ? signals.tier : null,
+    // v1.170.2 — why a visible person might not count: people judged to be on a screen, and how
+    // many screens the Hub remembers. recording: whether the sound clip was saved.
+    onScreen: Math.max(0, Math.min(20, Math.floor(Number(signals && signals.onScreen) || 0))),
+    screens: Math.max(0, Math.min(20, Math.floor(Number(signals && signals.screens) || 0))),
+    recording: ["recorded", "recorder failed", "not yet"].includes(signals && signals.recording) ? signals.recording : null,
   };
   await db.prepare(
     `INSERT INTO hub_review_clips (id, care_recipient_id, counted, signals, photo_ref, audio_ref, expires_at)

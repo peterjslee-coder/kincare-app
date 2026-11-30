@@ -981,6 +981,7 @@ const HubAwake = ({ recipientId, personMin }) => {
     let stream = null, ctx = null, analyser = null, tick = null, report = null, stopped = false;
     let prev = null, motion = false, voiceSec = 0, floor = null;
     let personSeen = false, detectTimer = null, detecting = false;
+    let lastOnScreen = 0;
     let lastSeen = [], review = false, recorder = null, recTimer = null, lastAudio = null, recorderFailed = false;
     let ring = null, ringAt = 0, ringFull = false, tap = null, mute = null, soundTimer = null, soundChecks = [], hearing = false;
     // Rolling ~15 s of sound, only while checking is on: a fresh recorder every 15 s, keeping the
@@ -1030,12 +1031,13 @@ const HubAwake = ({ recipientId, personMin }) => {
       if (audio && !/^data:audio\/(webm|ogg|mp4)/.test(audio)) audio = audio.replace(/^data:[^;,]+/, 'data:audio/webm');
       if (audio) audio = audio.replace(/^data:([^;,]+)(;[^,]*)?;base64,/, (m0, t) => `data:${t};base64,`); // v1.166.3 — no ";codecs=opus"
       const personCheck = window.HubPersonCheck ? window.HubPersonCheck.state() : 'missing';
-      apiFetch(`/api/drop-in/${recipientId}/review-clip`, { method: 'POST', body: JSON.stringify({ photo, audio, counted, signals: { ...body, seen: lastSeen, personCheck, light, sound: lastAudio ? 'recorded' : recorderFailed ? 'recorder failed' : 'not yet' } }) }).catch(() => {});
+      apiFetch(`/api/drop-in/${recipientId}/review-clip`, { method: 'POST', body: JSON.stringify({ photo, audio, counted, signals: { ...body, seen: lastSeen, onScreen: lastOnScreen, personCheck, light, recording: lastAudio ? 'recorded' : recorderFailed ? 'recorder failed' : 'not yet' } }) }).catch(() => {});
     };
     const SCREENS_KEY = 'inplace_hub_screens_' + recipientId;
     let known = [];
     try { known = JSON.parse(localStorage.getItem(SCREENS_KEY) || '[]') || []; } catch { known = []; }
-    const inKnownScreen = (nx, ny) => known.some((k) => nx >= k.x && nx <= k.x + k.w && ny >= k.y && ny <= k.y + k.h);
+    // v1.170.2 — only screens the person check trusts (seen 3 times, not most of the picture).
+    const inKnownScreen = (nx, ny) => known.some((k) => (!window.HubPersonCheck || window.HubPersonCheck.trusted(k)) && nx >= k.x && nx <= k.x + k.w && ny >= k.y && ny <= k.y + k.h);
     const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 48;
     const g = canvas.getContext('2d', { willReadFrequently: true });
     const video = document.createElement('video'); video.muted = true; video.playsInline = true;
@@ -1103,6 +1105,7 @@ const HubAwake = ({ recipientId, personMin }) => {
           const r = await window.HubPersonCheck.check(video, known, personMinRef.current);
           if (r.person) personSeen = true;
           lastSeen = Array.isArray(r.seen) ? r.seen : [];
+          lastOnScreen = r.onScreen || 0;
           if (r.screens && r.screens.length) {
             known = window.HubPersonCheck.rememberScreens(known, r.screens, Date.now());
             try { localStorage.setItem(SCREENS_KEY, JSON.stringify(known)); } catch { /* storage off */ }
@@ -2307,7 +2310,7 @@ const ReviewMedia = ({ apiBase, clip }) => {
         {clip.hasAudio ? (aud
           ? <audio src={aud} controls autoPlay style={{ width: '100%', height: 32 }} />
           : <button type="button" onClick={play} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid var(--role-color)', background: 'var(--bg-card)', color: 'var(--role-color)', fontWeight: 700, fontSize: 12.5, cursor: 'pointer', fontFamily: 'inherit' }}>{loading ? 'Loading…' : '▶ Play the sound'}</button>)
-          : <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No sound saved{clip.signals && clip.signals.sound ? ` (${clip.signals.sound})` : ''}</span>}
+          : <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No sound saved{clip.signals && clip.signals.recording ? ` (${clip.signals.recording})` : ''}</span>}
         {clip.signals && clip.signals.light != null && clip.signals.light < 25 && (
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 6 }}>Too dark for the camera to see much (brightness {clip.signals.light} of 255).</div>
         )}
@@ -2397,6 +2400,9 @@ const describeSignals = (g) => {
   if (g.motion) out.push('movement');
   if (g.voiceSeconds) out.push(`sound ${g.voiceSeconds}s`);
   if (g.touches) out.push(`${g.touches} touch${g.touches === 1 ? '' : 'es'}`);
+  // v1.170.2 — people it set aside as being on a screen, and how many screens it remembers.
+  if (g.onScreen) out.push(`${g.onScreen} on a screen (not counted)`);
+  if (g.screens) out.push(`${g.screens} screen${g.screens === 1 ? '' : 's'} remembered`);
   // v1.170.0 — what the sound check heard, as counts of its checks that minute.
   if (g.sound && g.sound.checks) out.push(`heard: talking ${g.sound.talk}/${g.sound.checks}, TV or music ${g.sound.media}/${g.sound.checks}, household ${g.sound.activity}/${g.sound.checks}`);
   else if (g.sound === null || g.sound === undefined) out.push('sound check off');

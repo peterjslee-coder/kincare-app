@@ -15,9 +15,13 @@ test("a person on the TV doesn't", () => {
   expect(r.screens).toHaveLength(1);
 });
 
-test("…even in a frame where the TV itself wasn't recognized, once its place is remembered", () => {
-  const known = H.rememberScreens([], [{ x: 0.47, y: 0.1, w: 0.47, h: 0.42 }], 1000);
+test("…even in a frame where the TV itself wasn't recognized, once its place is remembered (seen 3 times)", () => {
+  let known = [];
+  for (const t of [1000, 2000, 3000]) known = H.rememberScreens(known, [{ x: 0.47, y: 0.1, w: 0.47, h: 0.42 }], t);
   expect(H.judge([det("person", 0.9, 350, 80, 100, 150)], 640, 480, known).person).toBe(false);
+  // Seen once is not enough to throw a person out.
+  const once = H.rememberScreens([], [{ x: 0.47, y: 0.1, w: 0.47, h: 0.42 }], 1000);
+  expect(H.judge([det("person", 0.9, 350, 80, 100, 150)], 640, 480, once).person).toBe(true);
   expect(H.judge([det("person", 0.9, 350, 80, 100, 150)], 640, 480, []).person).toBe(true);
 });
 
@@ -65,4 +69,23 @@ test("v1.170.0 — the sound check sends counts each minute; its labels only wit
   const phone = code("public/js/components/RecipientPhone.js");
   expect(phone).toMatch(/const sound = heard \? \{ checks: heard\.checks, talk: heard\.talk, media: heard\.media, activity: heard\.activity \} : null;/);
   expect(phone).toMatch(/if \(on\) sendClip\(\{ \.\.\.body, heard: top, tier: d\.tier \|\| null \}, d\.recorded === true\);/);
+});
+
+// v1.170.2 — Pete, 11/30: "it was obviously a person, lights on… Said 'guess: person 85%'" and
+// it still said no person seen.
+test("v1.170.2 — a person bigger than the screen box is in front of it, not on it", () => {
+  // Close to the camera, standing in front of the TV: her box covers the TV's and more.
+  const r = H.judge([det("tv", 0.5, 200, 100, 200, 150), det("person", 0.85, 190, 90, 220, 380)], 640, 480);
+  expect(r).toMatchObject({ person: true, onScreen: 0 });
+  // Inside a remembered screen but taller than it: still her.
+  let known = [];
+  for (const t of [1, 2, 3]) known = H.rememberScreens(known, [{ x: 0.3, y: 0.2, w: 0.4, h: 0.3 }], t);
+  expect(H.judge([det("person", 0.85, 200, 80, 240, 300)], 640, 480, known).person).toBe(true);
+});
+
+test("v1.170.2 — a remembered 'screen' covering much of the picture is never trusted", () => {
+  let known = [];
+  for (const t of [1, 2, 3, 4]) known = H.rememberScreens(known, [{ x: 0.05, y: 0.05, w: 0.9, h: 0.8 }], t);
+  expect(H.trusted(known[0])).toBe(false);
+  expect(H.judge([det("person", 0.85, 300, 150, 80, 120)], 640, 480, known).person).toBe(true);
 });
