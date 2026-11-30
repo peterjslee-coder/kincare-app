@@ -21,6 +21,10 @@
   const SCREEN_MIN = 0.3;   // ...and to call something a screen
   const INSIDE_SCREEN = 0.6; // a person box this much inside a screen box is ON the screen
   const SCREENS = new Set(['tv', 'laptop', 'cell phone']);
+  const FITS = 1.05;          // a person shown on a screen is no bigger than the screen
+  const TRUST_SEEN = 3;       // a remembered screen counts once it has been seen this many times
+  const TRUST_MAX_AREA = 0.4; // ...and never if it covers more of the picture than this
+  const trusted = (k) => (k.n || 1) >= TRUST_SEEN && k.w * k.h <= TRUST_MAX_AREA;
   let state = 'idle'; // idle | loading | ready | failed
   let detector = null;
   let loading = null;
@@ -71,9 +75,18 @@
     const screens = boxes.filter((b) => SCREENS.has(b.label) && b.score >= SCREEN_MIN);
     const people = boxes.filter((b) => b.label === 'person' && b.score >= PMIN);
     const W = width || 1, H = height || 1;
-    const remembered = (known || []).map((k) => ({ x: k.x * W, y: k.y * H, w: k.w * W, h: k.h * H }));
+    // v1.170.2 — Pete, 11/30: "it was obviously a person, lights on… Said 'guess: person 85%'"
+    // and still "no person seen". A person box inside a screen box was thrown out even when she
+    // was standing IN FRONT of the TV, and one stray "tv" guess (a window, a doorway) was
+    // remembered for a week and swallowed everyone inside it. Now:
+    //  - someone on a screen fits within it: a person box taller or wider than the screen box is
+    //    a real person in front of it;
+    //  - a remembered screen is used only once it has been seen 3 times, and never if it covers
+    //    more than 40% of the picture.
+    const remembered = (known || []).filter(trusted).map((k) => ({ x: k.x * W, y: k.y * H, w: k.w * W, h: k.h * H }));
     const all = screens.concat(remembered);
-    const real = people.filter((p) => !all.some((s) => inside(p, s) >= INSIDE_SCREEN));
+    const onIt = (p, s) => inside(p, s) >= INSIDE_SCREEN && p.h <= s.h * FITS && p.w <= s.w * FITS;
+    const real = people.filter((p) => !all.some((s) => onIt(p, s)));
     return {
       person: real.length > 0,
       people: real.length,
@@ -114,5 +127,5 @@
     return judge(res && res.detections, w, h, known, personMin);
   }
 
-  window.HubPersonCheck = { load, check, judge, inside, iou, rememberScreens, state: () => state, PERSON_MIN, SCREEN_MIN };
+  window.HubPersonCheck = { load, check, judge, inside, iou, rememberScreens, trusted, state: () => state, PERSON_MIN, SCREEN_MIN };
 })();
