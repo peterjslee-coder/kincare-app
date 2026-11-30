@@ -216,13 +216,37 @@ describe("noticing when she is up", () => {
     expect(n.entries.map((e) => e.kind)).toEqual(["quiet", "up", "quiet", "up", "quiet"]);
 
     // v1.170.0 — a stretch nobody was seen in: heard talking, striped on the bar, and said so.
+    // v1.170.1 — shown only while the tuning counts that tier; nothing is deleted either way.
+    const tune = async (t) => {
+      const r = await db.prepare("SELECT simple_mode FROM care_recipients WHERE id = ?").get(recipientId);
+      const sm = typeof r.simple_mode === "string" ? JSON.parse(r.simple_mode || "{}") : (r.simple_mode || {});
+      sm.hub = { ...(sm.hub || {}), tuning: t };
+      await db.prepare("UPDATE care_recipients SET simple_mode = ? WHERE id = ?").run(JSON.stringify(sm), recipientId);
+    };
     await db.prepare("UPDATE hub_awake SET person_minutes = 0, motion_minutes = 0, talk_minutes = 5 WHERE care_recipient_id = ? AND started_at = ?").run(recipientId, at("2026-11-20", "03:00"));
+    const hidden = (await nights(db, recipientId, "Betty", tz, { now })).nights[0];
+    expect(hidden.up).toEqual([[180, 300, true, "seen"]]);
+    expect(hidden.story).toMatch(/^Betty was awake until about 11 PM\.$/);
+    await tune({ talkCounts: true });
     const heard = (await nights(db, recipientId, "Betty", tz, { now })).nights[0];
     expect(heard.up).toEqual([[180, 300, true, "seen"], [540, 600, false, "heard"]]);
     expect(heard.story).toMatch(/^Betty was awake until about 11 PM, then up again from about 3 AM to 4 AM \(heard, not seen\)\.$/);
     await db.prepare("UPDATE hub_awake SET person_minutes = 0, talk_minutes = 0, activity_minutes = 4 WHERE care_recipient_id = ? AND started_at = ?").run(recipientId, at("2026-11-20", "03:00"));
+    expect((await nights(db, recipientId, "Betty", tz, { now })).nights[0].up).toHaveLength(1);
+    await tune({ activityCounts: true });
     expect((await nights(db, recipientId, "Betty", tz, { now })).nights[0].up[1][3]).toBe("sounds");
+    await tune(null);
     await db.prepare("UPDATE hub_awake SET person_minutes = 10, activity_minutes = 0 WHERE care_recipient_id = ? AND started_at = ?").run(recipientId, at("2026-11-20", "03:00"));
+
+    // v1.170.1 — a stretch running past the last report was listed twice (Pete's 11/30 screenshot:
+    // "5:51 AM–6:25 AM" two rows). It's listed once, up to its end.
+    const { timelineBetween } = require("../../src/utils/awake");
+    await db.prepare("INSERT INTO hub_watch (id, care_recipient_id, started_at, ended_at) VALUES (?, ?, ?, ?)").run(uuid(), recipientId, at("2026-12-01", "18:00"), at("2026-12-02", "06:00"));
+    await db.prepare("INSERT INTO hub_awake (id, care_recipient_id, started_at, ended_at, motion_minutes, voice_minutes, touches, person_minutes) VALUES (?, ?, ?, ?, 5, 0, 0, 5)").run(uuid(), recipientId, at("2026-12-02", "05:51"), at("2026-12-02", "06:25"));
+    const tl = await timelineBetween(db, recipientId, tz, new Date(at("2026-12-01", "18:00")), new Date(at("2026-12-02", "06:30")));
+    const ups = tl.filter((e) => e.kind === "up");
+    expect(ups.map((e) => [e.fromLabel, e.toLabel])).toEqual([["5:51 AM", "6:25 AM"]]);
+    expect(tl.filter((e) => e.kind === "notWatching" && e.fromLabel === "6:25 AM")).toHaveLength(1);
 
     const older = await nights(db, recipientId, "Betty", tz, { now, beforeDay: first.nights[6].day });
     expect(older.nights.map((x) => x.day)).toEqual(["2026-11-12", "2026-11-11", "2026-11-10"]);
@@ -355,52 +379,60 @@ describe("noticing when she is up", () => {
   });
 
   // v1.167.0 — "I want to be able to train the system." ... "Suggest and confirm."
-  test("Hub check (v1.170.0 tiers): four marks, a per-tier score, a suggestion, Apply, and the awake rule follows it", async () => {
+  test("Hub check (v1.170 tiers): four marks, a per-tier score, a suggestion, Apply, and the awake rule follows it", async () => {
     const admin = await h.createUser({ firstName: "Ad", lastName: "Min2", isAdmin: true });
     await db.prepare("UPDATE users SET is_admin = 1 WHERE id = ?").run(admin.user.id);
     const A = (r) => r.set(h.auth(admin.token));
     await db.prepare("DELETE FROM hub_review_marks WHERE care_recipient_id = ?").run(recipientId);
-    // Seven minutes it counted for talking the camera couldn't see; five were really the TV.
+    // Seven minutes of talking the camera couldn't see, not counted (talking is off by default,
+    // v1.170.1); five were really her.
     const ids = [];
     for (let i = 0; i < 7; i++) {
       const id = uuid(); ids.push(id);
-      await db.prepare("INSERT INTO hub_review_clips (id, care_recipient_id, counted, signals, expires_at) VALUES (?, ?, TRUE, ?, NOW() + INTERVAL '72 hours')")
+      await db.prepare("INSERT INTO hub_review_clips (id, care_recipient_id, counted, signals, expires_at) VALUES (?, ?, FALSE, ?, NOW() + INTERVAL '72 hours')")
         .run(id, recipientId, JSON.stringify({ person: false, tier: "talking", sound: { checks: 6, talk: 3, media: 1, activity: 0 } }));
-      const verdict = i < 5 ? "tv" : "up";
+      const verdict = i < 5 ? "up" : "tv";
       expect((await A(h.request.post(`/api/admin/hub-check/${recipientId}/clips/${id}/mark`).send({ verdict }))).body.mark).toBe(verdict);
     }
     // An unknown mark is refused, and doesn't erase the one already there.
     expect((await A(h.request.post(`/api/admin/hub-check/${recipientId}/clips/${ids[0]}/mark`).send({ verdict: "right-ish" }))).status).toBe(400);
     const v = await A(h.request.get(`/api/admin/hub-check/${recipientId}`));
-    expect(v.body.score).toMatchObject({ marked: 7, right: 2, wrong: 5 });
-    expect(v.body.tiers).toEqual([expect.objectContaining({ tier: "talking", marked: 7, up: 2, tv: 5 })]);
-    expect(v.body.clips.find((c) => c.id === ids[0]).mark).toBe("tv");
-    const sug = v.body.suggestions.find((x) => x.key === "talkingCounts");
-    expect(sug.change).toEqual({ talkingCounts: false });
-    // Nothing changed until Apply.
-    expect(v.body.tuning.talkingCounts).toBe(true);
-    // Family settings can't set it.
-    await h.request.put(`/api/care-recipients/${recipientId}/simple-mode`).set(h.auth(leader.token)).send({ hub: { tuning: { talkingCounts: false } } });
-    expect((await A(h.request.get(`/api/admin/hub-check/${recipientId}`))).body.tuning.talkingCounts).toBe(true);
-    // Before Apply: talking that isn't TV counts, and says its tier.
+    expect(v.body.score).toMatchObject({ marked: 7, right: 2, missed: 5 });
+    expect(v.body.tiers).toEqual([expect.objectContaining({ tier: "talking", marked: 7, up: 5, tv: 2 })]);
+    expect(v.body.clips.find((c) => c.id === ids[0]).mark).toBe("up");
+    const sug = v.body.suggestions.find((x) => x.key === "talkCounts");
+    expect(sug).toBeUndefined(); // 5 of 7 is 71%: not clear enough to suggest
+    const id8 = uuid();
+    await db.prepare("INSERT INTO hub_review_clips (id, care_recipient_id, counted, signals, expires_at) VALUES (?, ?, FALSE, ?, NOW() + INTERVAL '72 hours')")
+      .run(id8, recipientId, JSON.stringify({ person: false, tier: "talking" }));
+    await A(h.request.post(`/api/admin/hub-check/${recipientId}/clips/${id8}/mark`).send({ verdict: "up" }));
+    await A(h.request.post(`/api/admin/hub-check/${recipientId}/clips/${ids[5]}/mark`).send({ verdict: "up" }));
+    const v2 = await A(h.request.get(`/api/admin/hub-check/${recipientId}`));
+    const on = v2.body.suggestions.find((x) => x.key === "talkCounts");
+    expect(on.change).toEqual({ talkCounts: true });
+    // Nothing changed until Apply, and family settings can't set it.
+    expect(v2.body.tuning.talkCounts).toBe(false);
+    await h.request.put(`/api/care-recipients/${recipientId}/simple-mode`).set(h.auth(leader.token)).send({ hub: { tuning: { talkCounts: true } } });
+    expect((await A(h.request.get(`/api/admin/hub-check/${recipientId}`))).body.tuning.talkCounts).toBe(false);
+    // Before Apply: talking alone doesn't count, but says its tier.
     await db.prepare("DELETE FROM hub_awake WHERE care_recipient_id = ?").run(recipientId);
     const post = (b) => h.request.post(`/api/drop-in/${recipientId}/awake`).set(h.auth(mom.token)).send(b);
     const talk = { person: false, voiceSeconds: 40, sound: { checks: 6, talk: 3, media: 0, activity: 0 } };
-    expect((await post(talk)).body).toMatchObject({ recorded: true, tier: "talking" });
+    expect((await post(talk)).body).toMatchObject({ recorded: false, tier: "talking" });
     expect((await post({ person: false, voiceSeconds: 40, sound: { checks: 6, talk: 2, media: 4, activity: 0 } })).body).toMatchObject({ recorded: false, tier: "nothing" });
     expect((await post({ person: false, sound: { checks: 6, talk: 0, media: 0, activity: 3 } })).body).toMatchObject({ recorded: false, tier: "activity" });
+    const applied = await A(h.request.post(`/api/admin/hub-check/${recipientId}/tuning`).send({ change: on.change }));
+    expect(applied.body.tuning).toMatchObject({ talkCounts: true, activityCounts: false });
+    // After: talking counts and is kept as talk minutes; a person still counts.
+    expect((await post(talk)).body).toMatchObject({ recorded: true, tier: "talking" });
     const row = await db.prepare("SELECT talk_minutes, activity_minutes, person_minutes FROM hub_awake WHERE care_recipient_id = ?").get(recipientId);
     expect(row).toMatchObject({ talk_minutes: 1, activity_minutes: 0, person_minutes: 0 });
-    const applied = await A(h.request.post(`/api/admin/hub-check/${recipientId}/tuning`).send({ change: sug.change }));
-    expect(applied.body.tuning).toMatchObject({ talkingCounts: false, activityCounts: false });
-    // After: talking alone no longer counts; a person still does.
-    expect((await post(talk)).body).toMatchObject({ recorded: false, tier: "talking" });
     expect((await post({ person: true })).body).toMatchObject({ recorded: true, tier: "seen" });
     // Marks outlive the clips.
     await A(h.request.post(`/api/admin/hub-check/${recipientId}/delete`).send({}));
-    expect((await A(h.request.get(`/api/admin/hub-check/${recipientId}`))).body.score.marked).toBe(7);
+    expect((await A(h.request.get(`/api/admin/hub-check/${recipientId}`))).body.score.marked).toBe(8);
     // Reset.
-    expect((await A(h.request.post(`/api/admin/hub-check/${recipientId}/tuning`).send({ reset: true }))).body.tuning.talkingCounts).toBe(true);
+    expect((await A(h.request.post(`/api/admin/hub-check/${recipientId}/tuning`).send({ reset: true }))).body.tuning.talkCounts).toBe(false);
   });
 
   test("withdrawing stops everything at once", async () => {

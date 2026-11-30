@@ -2240,7 +2240,7 @@ const HubNights = ({ recipientId, name }) => {
                   <div key={i} style={{ display: 'flex', gap: 8 }}>
                     <span style={{ minWidth: 128, fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)' }}>{e.fromLabel}{'–'}{e.toLabel}</span>
                     <span style={{ color: e.kind === 'up' ? '#1b7a3d' : 'var(--text-secondary)', fontWeight: e.kind === 'up' ? 700 : 400 }}>
-                      {e.kind === 'up' ? `${NIGHT_SURE_LABEL[e.sure || 'seen']} · ${[e.person && 'person seen', e.motion && 'movement', e.talking && 'talking', e.touches && 'touching the screen'].filter(Boolean).join(', ') || 'noticed'}`
+                      {e.kind === 'up' ? `${NIGHT_SURE_LABEL[e.sure || 'seen']} · ${[e.person && 'person seen', e.motion && 'movement', e.talking && (e.sure === 'heard' ? null : 'talking'), e.touches && 'touching the screen'].filter(Boolean).join(', ') || 'no one in view'}`
                         : e.kind === 'quiet' ? 'Quiet (watching, nothing noticed)' : 'Not watching'}
                     </span>
                   </div>
@@ -2377,7 +2377,7 @@ const TuningPanel = ({ apiBase, v, reload }) => {
         </div>
       )}
       <div style={{ color: 'var(--text-secondary)', marginTop: 4 }}>
-        Now: a person counts at {Math.round((t.personMin || 0) * 100)}% sure {'\u00b7'} talking it can't see {t.talkingCounts ? 'counts' : "doesn't count"} {'\u00b7'} household sounds {t.activityCounts ? 'count' : "don't count"} {'\u00b7'} movement after a person is seen {t.motionNearPerson ? 'counts' : "doesn't count"}
+        Now: a person counts at {Math.round((t.personMin || 0) * 100)}% sure {'\u00b7'} talking it can't see {t.talkCounts ? 'counts' : "doesn't count"} {'\u00b7'} household sounds {t.activityCounts ? 'count' : "don't count"} {'\u00b7'} movement after a person is seen {t.motionNearPerson ? 'counts' : "doesn't count"}
         {changed && <button type="button" disabled={busy} onClick={() => send({ reset: true }, 'Back to the starting settings')} style={{ marginLeft: 8, background: 'none', border: 'none', color: 'var(--accent-color)', fontWeight: 700, cursor: 'pointer', fontSize: 12.5, padding: 0 }}>Reset</button>}
       </div>
       {(v.suggestions || []).map((x) => (

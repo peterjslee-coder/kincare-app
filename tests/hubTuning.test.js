@@ -9,7 +9,7 @@ const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
 const snd = (talk, media, activity, checks = 6) => ({ checks, talk, media, activity });
 
 test("defaults and cleaning", () => {
-  expect(T.cleanTuning(null)).toEqual({ personMin: 0.45, motionNearPerson: true, soundNearPerson: true, talkingCounts: true, activityCounts: false });
+  expect(T.cleanTuning(null)).toEqual({ personMin: 0.45, motionNearPerson: true, soundNearPerson: true, talkCounts: false, activityCounts: false });
   expect(T.cleanTuning({ personMin: 2, soundNearPerson: "no", activityCounts: true })).toMatchObject({ personMin: 0.8, soundNearPerson: true, activityCounts: true });
   expect(T.cleanSound(null)).toBeNull();
   expect(T.cleanSound({ checks: 6, talk: 99, media: -1, activity: "2" })).toEqual({ checks: 6, talk: 20, media: 0, activity: 2 });
@@ -21,9 +21,10 @@ describe("tiers, strongest first", () => {
     expect(tier({ person: true, sound: snd(0, 6, 0) })).toEqual({ tier: "seen", counts: true });
     expect(tier({ person: false, touches: 1 })).toEqual({ tier: "touch", counts: true });
   });
-  test("talking that isn't TV counts by default; TV talk doesn't", () => {
-    expect(tier({ person: false, sound: snd(3, 1, 0) })).toEqual({ tier: "talking", counts: true });
-    expect(tier({ person: false, sound: snd(3, 1, 0) }, { tuning: { talkingCounts: false } })).toEqual({ tier: "talking", counts: false });
+  // v1.170.1 — off by default after one night of the TV reading as talking (Pete, 11/30).
+  test("talking is its own tier, off by default; TV talk isn't talking", () => {
+    expect(tier({ person: false, sound: snd(3, 1, 0) })).toEqual({ tier: "talking", counts: false });
+    expect(tier({ person: false, sound: snd(3, 1, 0) }, { tuning: { talkCounts: true } })).toEqual({ tier: "talking", counts: true });
     expect(tier({ person: false, sound: snd(2, 4, 0) }).tier).toBe("nothing"); // more TV than talk
     expect(tier({ person: false, sound: snd(1, 0, 0) }).tier).toBe("nothing"); // one check isn't enough
   });
@@ -48,12 +49,12 @@ test("nothing is suggested from a handful of marks", () => {
 
 test("talking the camera can't see, marked mostly TV → suggest not counting it; and back", () => {
   const marks = [...many(5, () => m("tv", true, { tier: "talking" })), ...many(2, () => m("up", true, { tier: "talking" }))];
-  const s = T.suggestions(marks, null);
+  const s = T.suggestions(marks, { talkCounts: true });
   expect(s.tiers).toEqual([expect.objectContaining({ tier: "talking", marked: 7, up: 2, tv: 5 })]);
   expect(s.score).toMatchObject({ marked: 7, right: 2, wrong: 5, missed: 0 });
-  expect(s.suggestions).toEqual([expect.objectContaining({ key: "talkingCounts", change: { talkingCounts: false } })]);
+  expect(s.suggestions).toEqual([expect.objectContaining({ key: "talkCounts", change: { talkCounts: false } })]);
   const good = many(6, () => m("up", false, { tier: "talking" }));
-  expect(T.suggestions(good, { talkingCounts: false }).suggestions).toEqual([expect.objectContaining({ key: "talkingCounts", change: { talkingCounts: true } })]);
+  expect(T.suggestions(good, null).suggestions).toEqual([expect.objectContaining({ key: "talkCounts", change: { talkCounts: true } })]);
 });
 
 test("household sounds that were really up → suggest counting them", () => {

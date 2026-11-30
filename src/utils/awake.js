@@ -133,9 +133,21 @@ function sureOf(r) {
   return "seen";
 }
 
+// v1.170.1 — Pete, 11/30, after a night of "heard talking" from 10:30 PM on: "this capture is
+// incorrect… She was up for about 45 mins at 2am. With the sound check it went too sensitive."
+// A stretch shows only if its tier counts under the CURRENT tuning, so turning talking off in
+// Hub check also corrects the nights already reported (nothing is deleted).
+async function shownTiers(db, recipientId) {
+  const row = await db.prepare("SELECT simple_mode FROM care_recipients WHERE id = ?").get(recipientId);
+  const t = require("./simpleMode").parseSimpleMode(row && row.simple_mode).hub.tuning || require("./hubTuning").cleanTuning(null);
+  return (r) => { const s = sureOf(r); return s === "seen" || (s === "heard" && t.talkCounts) || (s === "sounds" && t.activityCounts); };
+}
+
 async function timelineBetween(db, recipientId, tz, since, now) {
-  const ups = await db.prepare(`SELECT started_at, ended_at, motion_minutes, voice_minutes, touches, person_minutes, talk_minutes, activity_minutes FROM hub_awake
-    WHERE care_recipient_id = ? AND ended_at > ? AND started_at < ? ORDER BY started_at`).all(recipientId, since.toISOString(), now.toISOString());
+  const shown = await shownTiers(db, recipientId);
+  const ups = (await db.prepare(`SELECT started_at, ended_at, motion_minutes, voice_minutes, touches, person_minutes, talk_minutes, activity_minutes FROM hub_awake
+    WHERE care_recipient_id = ? AND ended_at > ? AND started_at < ? ORDER BY started_at`).all(recipientId, since.toISOString(), now.toISOString()))
+    .filter(shown);
   const watches = await db.prepare(`SELECT started_at, ended_at FROM hub_watch
     WHERE care_recipient_id = ? AND ended_at > ? AND started_at < ? ORDER BY started_at`).all(recipientId, since.toISOString(), now.toISOString());
   const clip = (d) => new Date(Math.max(since.getTime(), Math.min(now.getTime(), new Date(d).getTime())));
@@ -163,13 +175,20 @@ async function timelineBetween(db, recipientId, tz, since, now) {
     if (wt > cursor) cursor = wt;
   }
   // Noticed while no report said watching (reports started after this shipped): still show it.
+  // v1.170.1 — a stretch running past the last report used to be listed twice (once cut at the
+  // report, once whole). Only the part no up entry already shows is added.
   for (const u of upList) {
-    const covered = out.some((e) => e.kind === "up" && new Date(e.from) <= u.from && new Date(e.to) >= u.to);
-    if (!covered && !watches.some((w) => clip(w.started_at) <= u.from && clip(w.ended_at) >= u.to)) {
-      push("up", u.from, u.to, { person: u.person, motion: u.motion, talking: u.talking, touches: u.touches, sure: u.sure });
+    const overlap = out.filter((e) => e.kind === "up" && new Date(e.from) < u.to && new Date(e.to) > u.from);
+    if (!overlap.length) {
+      if (!watches.some((w) => clip(w.started_at) <= u.from && clip(w.ended_at) >= u.to)) push("up", u.from, u.to, { person: u.person, motion: u.motion, talking: u.talking, touches: u.touches, sure: u.sure });
+      continue;
     }
+    const tail = overlap.reduce((a, e) => (new Date(e.to) > new Date(a.to) ? e : a));
+    if (u.to > new Date(tail.to)) { tail.to = u.to.toISOString(); tail.toLabel = fmt(u.to, tz); }
   }
-  if (now > cursor && watches.length) push("notWatching", cursor, now);
+  const upEnd = out.filter((e) => e.kind === "up").reduce((m, e) => Math.max(m, new Date(e.to).getTime()), 0);
+  const tailFrom = new Date(Math.max(cursor.getTime(), upEnd));
+  if (now > tailFrom && watches.length) push("notWatching", tailFrom, now);
   out.sort((a, b) => a.from.localeCompare(b.from));
   return out;
 }
@@ -192,9 +211,11 @@ async function nightStory(db, recipientId, firstName, tz, now = new Date()) {
 /** The sentence for the night that starts at 6 PM on startDay. `until` closes a past night. */
 async function storyFor(db, recipientId, firstName, tz, startDay, now, until) {
   const start = zonedDateTimeToInstant(startDay, "18:00", tz);
-  const rows = await db.prepare(`SELECT started_at, ended_at, person_minutes, touches, talk_minutes, activity_minutes FROM hub_awake
+  const shown = await shownTiers(db, recipientId);
+  const rows = (await db.prepare(`SELECT started_at, ended_at, person_minutes, touches, talk_minutes, activity_minutes FROM hub_awake
     WHERE care_recipient_id = ? AND ended_at > ? AND started_at < ? ORDER BY started_at`)
-    .all(recipientId, start.toISOString(), (until || now).toISOString());
+    .all(recipientId, start.toISOString(), (until || now).toISOString()))
+    .filter(shown);
   const ps = [];
   for (const r of rows) {
     const from = new Date(Math.max(new Date(r.started_at).getTime(), start.getTime()));

@@ -148,7 +148,7 @@ router.post("/:id/clips/:clipId/mark", async (req, res) => {
   }
 });
 
-// POST /:id/tuning { change: { personMin?, motionNearPerson?, soundNearPerson?, talkingCounts?, activityCounts? } } | { reset: true }
+// POST /:id/tuning { change: { personMin?, motionNearPerson?, soundNearPerson?, talkCounts?, activityCounts? } } | { reset: true }
 router.post("/:id/tuning", async (req, res) => {
   try {
     const db = await getDb();

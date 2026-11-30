@@ -36,7 +36,7 @@ const ENTRIES = [
     date: "2026-11-29",
     audience: ["family"],
     title: "The Hub now says how sure it is",
-    body: "The Hub now listens for what kind of sound it hears, so talking can be told from the TV and dishes or a door from silence. On the Nights bars, solid means your loved one was seen, striped means talking was heard with no one in view, and faint means household sounds only.",
+    body: "The Hub now listens for what kind of sound it hears: talking, the TV, or household sounds like dishes or a door. Nights count only what the camera sees unless your reviews show the sounds are really your loved one, and then solid means seen, striped means talking heard with no one in view, and faint means household sounds only.",
     howTo: [
       "Care Team, then Accessibility Options",
       "Look at the Nights bars: solid, striped or faint",
