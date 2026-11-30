@@ -6,6 +6,7 @@ const { timeline } = require("../src/utils/awake");
 const fakeDb = (ups, watches) => ({
   prepare: (sql) => ({
     all: async () => (sql.includes("FROM hub_awake") ? ups : watches),
+    get: async () => null, // care_recipients.simple_mode (v1.170.1): default tuning
   }),
 });
 const T = (hhmm) => new Date(`2026-11-25T${hhmm}:00Z`).toISOString(); // UTC; tz below is UTC
@@ -40,7 +41,7 @@ test("before any watch reports exist, noticed periods still show", async () => {
 
 describe("nightStory — last night in one sentence (Pete, 11/25)", () => {
   const { nightStory } = require("../src/utils/awake");
-  const db = (rows) => ({ prepare: () => ({ all: async () => rows }) });
+  const db = (rows) => ({ prepare: () => ({ all: async () => rows, get: async () => null }) });
   // America/New_York in late November is UTC-5.
   const E = (local) => { const [d, hm] = local.split(" "); return new Date(`${d}T${hm}:00-05:00`).toISOString(); };
   test("awake until 11 PM, then again from 4 to 6 AM", async () => {

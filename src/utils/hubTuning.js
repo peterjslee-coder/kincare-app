@@ -8,7 +8,7 @@
 // Each reported minute gets a TIER (tierOf), strongest first:
 //   touch    — someone touched the Hub                                   always counts
 //   seen     — the camera saw a person (not on a screen)                 always counts
-//   talking  — the sound check heard talking that wasn't TV or music      counts if talkingCounts
+//   talking  — the sound check heard talking that wasn't TV or music      counts if talkCounts
 //   activity — household sounds: dishes, a door, footsteps, water         counts if activityCounts
 //   near     — movement (or, without the sound check, loud talking) within 5 minutes of a
 //              person being seen                                         counts if motionNearPerson
@@ -26,10 +26,13 @@ const DEFAULTS = Object.freeze({
   personMin: 0.45,        // how sure the camera must be that it's a person (matches hubPersonCheck.js)
   motionNearPerson: true, // movement counts within 5 minutes of seeing a person
   soundNearPerson: true,  // without the sound check: loud talking counts within 5 minutes of a person
-  talkingCounts: true,    // talking that isn't TV: "mid high surety"
+  // v1.170.1 — off by default. Pete, 11/30: one night of it on was talking from 10:30 PM to
+  // 6:25 AM; the TV's dialogue reads to the model as speech. The marks can turn it back on.
+  // (Renamed from talkingCounts so a "true" saved under v1.170.0 doesn't carry over.)
+  talkCounts: false,      // talking that isn't TV: "mid high surety"
   activityCounts: false,  // household sounds: "low fidelity"
 });
-const BOOLEANS = ["motionNearPerson", "soundNearPerson", "talkingCounts", "activityCounts"];
+const BOOLEANS = ["motionNearPerson", "soundNearPerson", "talkCounts", "activityCounts"];
 const PERSON_MIN_RANGE = [0.3, 0.8];
 const MIN_MARKS = 5;      // never suggest from fewer than this many marks of one kind
 const TIERS = ["touch", "seen", "talking", "activity", "near", "nothing"];
@@ -76,7 +79,7 @@ function tierOf(g, { personRecently = false, tuning } = {}) {
   else if (personRecently && g && g.person !== null && ((g.motion && t.motionNearPerson) || (!s && loud && t.soundNearPerson))) tier = "near";
   else tier = "nothing";
   const counts = tier === "touch" || tier === "seen" || tier === "near"
-    || (tier === "talking" && t.talkingCounts) || (tier === "activity" && t.activityCounts);
+    || (tier === "talking" && t.talkCounts) || (tier === "activity" && t.activityCounts);
   return { tier, counts };
 }
 
@@ -134,7 +137,7 @@ function suggestions(marks, tuning) {
         why: `${TIER_LABEL[tierKey]}: you marked ${x.up} of ${x.marked} as really up (${pct(share)}).` });
     }
   };
-  flip("talkingCounts", "talking", true, "Stop counting talking the camera can't see", "Count talking even when the camera can't see anyone");
+  flip("talkCounts", "talking", true, "Stop counting talking the camera can't see", "Count talking even when the camera can't see anyone");
   flip("activityCounts", "activity", false, "Stop counting household sounds", "Count household sounds like dishes and doors");
   const near = of("near");
   if (t.motionNearPerson && near.marked >= MIN_MARKS && near.up / near.marked < 0.4) {
