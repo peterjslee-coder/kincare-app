@@ -302,25 +302,27 @@ router.post("/:recipientId/awake", async (req, res) => {
     // one sighting at 6 PM used to keep Betty "up" until morning (Pete, 11/26).
     const lastSeen = last && last.last_person_at ? new Date(last.last_person_at).getTime() : 0;
     const personRecently = !!lastSeen && (Date.now() - lastSeen) <= PERSON_RECENT_MIN * 60000;
-    // v1.164.0 — with no person check running, sound and movement can't be told from the TV,
-    // so only a touch counts. The Hub's status line says the check isn't working.
-    // v1.167.0 — what counts near a person follows the leader's confirmed tuning
-    // (utils/hubTuning.js): movement and sound each can be switched off.
-    const tuning = require("../utils/simpleMode").parseSimpleMode(a.cr.simple_mode).hub.tuning || require("../utils/hubTuning").cleanTuning(null);
-    const near = (motion && tuning.motionNearPerson) || (talking && tuning.soundNearPerson);
-    const awake = person === null
-      ? touches > 0
-      : (person || touches > 0 || (near && personRecently)); // a person, not a TV
+    // v1.164.0 — with no person check running, movement can't be told from the TV.
+    // v1.167.0 — what counts follows the leader's confirmed tuning (utils/hubTuning.js).
+    // v1.170.0 — Pete, 11/29: tiers. Seen or touched always counts; talking that isn't TV and
+    // household sounds (from the tablet's sound check) count as the tuning says; movement only
+    // within 5 minutes of a person; anything else is a false trigger.
+    const HT = require("../utils/hubTuning");
+    const tuning = require("../utils/simpleMode").parseSimpleMode(a.cr.simple_mode).hub.tuning || HT.cleanTuning(null);
+    const sound = HT.cleanSound(req.body?.sound);
+    const { tier, counts: awake } = HT.tierOf({ person, touches, motion, voiceSeconds: voice, sound }, { personRecently, tuning });
+    const talkMin = awake && tier === "talking" ? 1 : 0;
+    const activityMin = awake && tier === "activity" ? 1 : 0;
     const review = await require("../utils/hubReview").isOn(db, a.cr.id);
-    if (!awake) return res.json({ recorded: false, review });
+    if (!awake) return res.json({ recorded: false, review, tier });
     if (joins) {
-      await db.prepare(`UPDATE hub_awake SET ended_at = NOW(), motion_minutes = motion_minutes + ?, voice_minutes = voice_minutes + ?, touches = touches + ?, person_minutes = person_minutes + ?, last_person_at = CASE WHEN ? THEN NOW() ELSE last_person_at END WHERE id = ?`)
-        .run(motion ? 1 : 0, talking ? 1 : 0, touches, person ? 1 : 0, !!person, last.id);
+      await db.prepare(`UPDATE hub_awake SET ended_at = NOW(), motion_minutes = motion_minutes + ?, voice_minutes = voice_minutes + ?, touches = touches + ?, person_minutes = person_minutes + ?, talk_minutes = talk_minutes + ?, activity_minutes = activity_minutes + ?, last_person_at = CASE WHEN ? THEN NOW() ELSE last_person_at END WHERE id = ?`)
+        .run(motion ? 1 : 0, talking ? 1 : 0, touches, person ? 1 : 0, talkMin, activityMin, !!person, last.id);
     } else {
-      await db.prepare(`INSERT INTO hub_awake (id, care_recipient_id, started_at, ended_at, motion_minutes, voice_minutes, touches, person_minutes, last_person_at) VALUES (?, ?, NOW() - INTERVAL '1 minute', NOW(), ?, ?, ?, ?, CASE WHEN ? THEN NOW() ELSE NULL END)`)
-        .run(uuid(), a.cr.id, motion ? 1 : 0, talking ? 1 : 0, touches, person ? 1 : 0, !!person);
+      await db.prepare(`INSERT INTO hub_awake (id, care_recipient_id, started_at, ended_at, motion_minutes, voice_minutes, touches, person_minutes, talk_minutes, activity_minutes, last_person_at) VALUES (?, ?, NOW() - INTERVAL '1 minute', NOW(), ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN NOW() ELSE NULL END)`)
+        .run(uuid(), a.cr.id, motion ? 1 : 0, talking ? 1 : 0, touches, person ? 1 : 0, talkMin, activityMin, !!person);
     }
-    res.json({ recorded: true, review });
+    res.json({ recorded: true, review, tier });
   } catch (err) {
     captureException(err, { where: "dropIn: awake" });
     res.status(500).json({ error: "Couldn't record that" });

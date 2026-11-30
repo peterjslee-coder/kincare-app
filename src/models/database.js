@@ -3993,6 +3993,16 @@ async function initializeDatabase() {
         `CREATE INDEX IF NOT EXISTS idx_hub_review_marks_cr ON hub_review_marks(care_recipient_id, created_at)`,
       ],
     },
+    {
+      // v1.170.0 — Pete, 11/29: a tiered "awake". Seen on camera = certain; talking that isn't
+      // the TV = likely; household sounds (dishes, a door) = possible. A stretch keeps how many
+      // of its minutes counted on each, so the nights report can say how sure it was.
+      id: "106_hub_awake_tiers",
+      statements: [
+        `ALTER TABLE hub_awake ADD COLUMN IF NOT EXISTS talk_minutes INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE hub_awake ADD COLUMN IF NOT EXISTS activity_minutes INTEGER NOT NULL DEFAULT 0`,
+      ],
+    },
   ];
   for (const m of MIGRATIONS_V2) {
     if (applied.has(m.id)) continue;

@@ -31,6 +31,21 @@ const WINDOW_DAYS = 45;
 
 const ENTRIES = [
   {
+    id: "hub-how-sure",
+    version: "1.170.0",
+    date: "2026-11-29",
+    audience: ["family"],
+    title: "The Hub now says how sure it is",
+    body: "The Hub now listens for what kind of sound it hears, so talking can be told from the TV and dishes or a door from silence. On the Nights bars, solid means your loved one was seen, striped means talking was heard with no one in view, and faint means household sounds only.",
+    howTo: [
+      "Care Team, then Accessibility Options",
+      "Look at the Nights bars: solid, striped or faint",
+      "Tap a night to see which stretches were heard, not seen",
+    ],
+    examples: ["Mom was up again from about 3 AM to 4 AM (heard, not seen)"],
+    preview: "hubHowSure",
+  },
+  {
     id: "meds-line-opens-dose",
     version: "1.169.0",
     date: "2026-11-29",

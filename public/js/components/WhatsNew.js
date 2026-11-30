@@ -583,6 +583,20 @@ const WN_PREVIEWS = {
       </div>
     </div>
   ),
+  // v1.170.0 — how sure each stretch is: seen, heard, household sounds
+  hubHowSure: () => (
+    <div style={{ ...wnCard, padding: 10, fontSize: 11, color: 'var(--text-primary)' }}>
+      <div style={{ fontWeight: 800, marginBottom: 6 }}>{'\u{1F319}'} Mom was up again from about 3 AM to 4 AM (heard, not seen).</div>
+      <div style={{ position: 'relative', height: 10, borderRadius: 3, background: 'var(--bg-surface)', border: '1px solid var(--border-color)', overflow: 'hidden', marginBottom: 6 }}>
+        <span style={{ position: 'absolute', top: 0, bottom: 0, left: '0%', width: '30%', background: '#1b7a3d' }} />
+        <span style={{ position: 'absolute', top: 0, bottom: 0, left: '60%', width: '10%', background: 'repeating-linear-gradient(45deg, #1b7a3d 0 3px, rgba(27,122,61,0.35) 3px 6px)' }} />
+        <span style={{ position: 'absolute', top: 0, bottom: 0, left: '82%', width: '6%', background: 'rgba(27,122,61,0.35)' }} />
+      </div>
+      <div style={{ display: 'flex', gap: 10, color: 'var(--text-secondary)' }}>
+        <span>Solid: seen</span><span>Striped: heard talking</span><span>Faint: household sounds</span>
+      </div>
+    </div>
+  ),
   // v1.162.0 — Accessibility: Drop in on top, then the nights
   a11yNights: () => (
     <div style={{ ...wnCard, padding: 10, fontSize: 11, color: 'var(--text-primary)' }}>

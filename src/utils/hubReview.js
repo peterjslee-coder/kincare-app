@@ -120,6 +120,10 @@ async function saveClip(db, careRecipientId, { photo, audio, counted, signals })
     personCheck: String((signals && signals.personCheck) || "").slice(0, 20) || null,
     // v1.166.3 — how bright the picture is (0-255), so a black picture reads "too dark to see".
     light: Number.isFinite(Number(signals && signals.light)) ? Math.max(0, Math.min(255, Math.round(Number(signals.light)))) : null,
+    // v1.170.0 — what the sound check heard, and the tier the server gave the minute.
+    sound: require("./hubTuning").cleanSound(signals && signals.sound),
+    heard: Array.isArray(signals && signals.heard) ? signals.heard.slice(0, 4).map((x) => String(x).slice(0, 60)) : [],
+    tier: require("./hubTuning").TIERS.includes(signals && signals.tier) ? signals.tier : null,
   };
   await db.prepare(
     `INSERT INTO hub_review_clips (id, care_recipient_id, counted, signals, photo_ref, audio_ref, expires_at)

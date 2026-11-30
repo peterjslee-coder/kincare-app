@@ -123,8 +123,18 @@ async function timeline(db, recipientId, tz, hours = 24, now = new Date()) {
 }
 
 /** The same list for any window [since, now) — v1.162.0 uses it for each past night. */
+// v1.170.0 — how sure a stretch is (Pete, 11/29: "a tiered 'awake'"): seen — a person on camera,
+// a touch, or movement right after one (and every stretch from before tiers); heard — talking
+// that wasn't the TV, with no one seen; sounds — household sounds only.
+function sureOf(r) {
+  if ((r.person_minutes || 0) > 0 || (r.touches || 0) > 0) return "seen";
+  if ((r.talk_minutes || 0) > 0) return "heard";
+  if ((r.activity_minutes || 0) > 0) return "sounds";
+  return "seen";
+}
+
 async function timelineBetween(db, recipientId, tz, since, now) {
-  const ups = await db.prepare(`SELECT started_at, ended_at, motion_minutes, voice_minutes, touches, person_minutes FROM hub_awake
+  const ups = await db.prepare(`SELECT started_at, ended_at, motion_minutes, voice_minutes, touches, person_minutes, talk_minutes, activity_minutes FROM hub_awake
     WHERE care_recipient_id = ? AND ended_at > ? AND started_at < ? ORDER BY started_at`).all(recipientId, since.toISOString(), now.toISOString());
   const watches = await db.prepare(`SELECT started_at, ended_at FROM hub_watch
     WHERE care_recipient_id = ? AND ended_at > ? AND started_at < ? ORDER BY started_at`).all(recipientId, since.toISOString(), now.toISOString());
@@ -136,7 +146,7 @@ async function timelineBetween(db, recipientId, tz, since, now) {
   };
   // Walk the watched stretches; inside each, split into "up" and "quiet". Between them: not watching.
   let cursor = since;
-  const upList = ups.map((u) => ({ from: clip(u.started_at), to: clip(u.ended_at), person: (u.person_minutes || 0) > 0, motion: u.motion_minutes > 0, talking: u.voice_minutes > 0, touches: u.touches > 0 }));
+  const upList = ups.map((u) => ({ from: clip(u.started_at), to: clip(u.ended_at), person: (u.person_minutes || 0) > 0, motion: u.motion_minutes > 0, talking: u.voice_minutes > 0, touches: u.touches > 0, sure: sureOf(u) }));
   for (const w of watches) {
     const wf = clip(w.started_at); const wt = clip(w.ended_at);
     if (wf > cursor) push("notWatching", cursor, wf);
@@ -146,7 +156,7 @@ async function timelineBetween(db, recipientId, tz, since, now) {
       const uf = u.from < c ? c : u.from;
       const ut = u.to > wt ? wt : u.to;
       if (uf > c) push("quiet", c, uf);
-      push("up", uf, ut, { person: u.person, motion: u.motion, talking: u.talking, touches: u.touches });
+      push("up", uf, ut, { person: u.person, motion: u.motion, talking: u.talking, touches: u.touches, sure: u.sure });
       c = ut;
     }
     if (wt > c) push("quiet", c, wt);
@@ -156,7 +166,7 @@ async function timelineBetween(db, recipientId, tz, since, now) {
   for (const u of upList) {
     const covered = out.some((e) => e.kind === "up" && new Date(e.from) <= u.from && new Date(e.to) >= u.to);
     if (!covered && !watches.some((w) => clip(w.started_at) <= u.from && clip(w.ended_at) >= u.to)) {
-      push("up", u.from, u.to, { person: u.person, motion: u.motion, talking: u.talking, touches: u.touches });
+      push("up", u.from, u.to, { person: u.person, motion: u.motion, talking: u.talking, touches: u.touches, sure: u.sure });
     }
   }
   if (now > cursor && watches.length) push("notWatching", cursor, now);
@@ -182,7 +192,7 @@ async function nightStory(db, recipientId, firstName, tz, now = new Date()) {
 /** The sentence for the night that starts at 6 PM on startDay. `until` closes a past night. */
 async function storyFor(db, recipientId, firstName, tz, startDay, now, until) {
   const start = zonedDateTimeToInstant(startDay, "18:00", tz);
-  const rows = await db.prepare(`SELECT started_at, ended_at FROM hub_awake
+  const rows = await db.prepare(`SELECT started_at, ended_at, person_minutes, touches, talk_minutes, activity_minutes FROM hub_awake
     WHERE care_recipient_id = ? AND ended_at > ? AND started_at < ? ORDER BY started_at`)
     .all(recipientId, start.toISOString(), (until || now).toISOString());
   const ps = [];
@@ -190,22 +200,25 @@ async function storyFor(db, recipientId, firstName, tz, startDay, now, until) {
     const from = new Date(Math.max(new Date(r.started_at).getTime(), start.getTime()));
     const to = new Date(until ? Math.min(new Date(r.ended_at).getTime(), until.getTime()) : new Date(r.ended_at).getTime());
     const last = ps[ps.length - 1];
-    if (last && from.getTime() - last.to.getTime() <= STORY_JOIN_MIN * 60000) { if (to > last.to) last.to = to; } else ps.push({ from, to });
+    const seen = sureOf(r) === "seen";
+    if (last && from.getTime() - last.to.getTime() <= STORY_JOIN_MIN * 60000) { if (to > last.to) last.to = to; last.seen = last.seen || seen; } else ps.push({ from, to, seen });
   }
   const who = firstName || "She";
   if (!ps.length) return until ? `The Hub didn't notice ${who} up that night.` : `The Hub hasn't noticed ${who} up since 6 PM.`;
   const t = (d) => fmt(round15(d), tz).replace(":00 ", " ");
   const midnight = zonedDateTimeToInstant(addDaysToDateString(startDay, 1), "00:00", tz);
   const was = [];
-  let since = null;
+  let since = null, sinceHeard = "";
   ps.forEach((p, i) => {
     const ongoing = !until && i === ps.length - 1 && now.getTime() - p.to.getTime() < 10 * 60000;
     const evening = i === 0 && p.from < midnight && p.to <= new Date(midnight.getTime() + 3 * 3600000);
-    if (ongoing) since = p.from;
-    else if (evening) was.push(`awake until about ${t(p.to)}`);
-    else was.push(`${was.length ? "up again" : "up"} from about ${t(p.from)} to ${t(p.to)}`);
+    // v1.170.0 — a stretch nobody was seen in says so.
+    const heard = p.seen ? "" : " (heard, not seen)";
+    if (ongoing) { since = p.from; sinceHeard = heard; }
+    else if (evening) was.push(`awake until about ${t(p.to)}${heard}`);
+    else was.push(`${was.length ? "up again" : "up"} from about ${t(p.from)} to ${t(p.to)}${heard}`);
   });
-  const nowBit = since ? `has been up since about ${t(since)}` : "";
+  const nowBit = since ? `has been up since about ${t(since)}${sinceHeard}` : "";
   if (!was.length) return `${who} ${nowBit}.`;
   return `${who} was ${was.join(", then ")}${nowBit ? `, and ${nowBit}` : ""}.`;
 }
@@ -292,7 +305,8 @@ async function nights(db, recipientId, firstName, tz, { count = 7, beforeDay = n
     const end = fullEnd > now ? now : fullEnd;
     const entries = await timelineBetween(db, recipientId, tz, start, end);
     const toMin = (iso) => Math.round((new Date(iso).getTime() - start.getTime()) / 60000);
-    const up = entries.filter((e) => e.kind === "up").map((e) => [toMin(e.from), toMin(e.to), !!e.person]);
+    // [from, to, person seen, how sure: "seen" | "heard" | "sounds"] (v1.170.0 added the 4th)
+    const up = entries.filter((e) => e.kind === "up").map((e) => [toMin(e.from), toMin(e.to), !!e.person, e.sure || "seen"]);
     // Nothing reported at all that night: the whole night is unknown, never "quiet".
     const notWatching = entries.length
       ? entries.filter((e) => e.kind === "notWatching").map((e) => [toMin(e.from), toMin(e.to)])
@@ -314,4 +328,4 @@ async function nights(db, recipientId, firstName, tz, { count = 7, beforeDay = n
   return { nights: out, more, nightMinutes: NIGHT_MIN, from: NIGHT_FROM, to: NIGHT_TO };
 }
 
-module.exports = { nights, timelineBetween, restlessness, restlessStory, aboutDuration, lastNight, sentence, nightSummary, recordNightNote, recordWatching, timeline, nightStory, MERGE_GAP_MIN, MIN_TOTAL_MIN, WATCH_JOIN_MIN };
+module.exports = { sureOf, nights, timelineBetween, restlessness, restlessStory, aboutDuration, lastNight, sentence, nightSummary, recordNightNote, recordWatching, timeline, nightStory, MERGE_GAP_MIN, MIN_TOTAL_MIN, WATCH_JOIN_MIN };
