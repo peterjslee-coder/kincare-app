@@ -25,6 +25,17 @@ const wnHead = { fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', te
 const wnPill = (bg, fg) => ({ padding: '4px 10px', borderRadius: 8, background: bg, color: fg, fontSize: 11, fontWeight: 700 });
 
 const WN_PREVIEWS = {
+  // v1.170.4 — the map is back under the pins (made-up names)
+  mapsBack: () => (
+    <div style={{ position: 'relative', height: 110, borderRadius: 12, border: '1px solid var(--border-color)', overflow: 'hidden',
+      background: 'linear-gradient(135deg, #e8efe3 0%, #dde8d5 40%, #cfe0ee 40%, #cfe0ee 48%, #e8efe3 48%)' }}>
+      <span style={{ position: 'absolute', left: 0, right: 0, top: 52, height: 6, background: '#f4e3a8' }}></span>
+      <span style={{ position: 'absolute', top: 0, bottom: 0, left: 120, width: 5, background: '#ffffff' }}></span>
+      {[[30, 24, 'Jane · 1.2 mi'], [150, 66, 'Sam · 3.4 mi'], [190, 18, 'Jo · 5.0 mi']].map(([x, y, t]) => (
+        <span key={t} style={{ position: 'absolute', left: x, top: y, ...wnPill('#e8643c', '#fff'), fontSize: 10, padding: '3px 8px' }}>{'\u{1F4CD}'} {t}</span>
+      ))}
+    </div>
+  ),
   // v1.133.0 — the + in the bottom bar and its four choices
   quickAdd: () => (
     <div style={{ padding: '12px 10px 10px', borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-card)' }}>

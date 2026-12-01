@@ -341,9 +341,7 @@ const FindWork = window.FindWork = () => {
     }
     const center = profileCenter || [37.2296, -80.4139];
     const map = L.map(mapRef.current, { center, zoom: 12, zoomControl: true, scrollWheelZoom: true });
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors', maxZoom: 18,
-    }).addTo(map);
+    addOsmTiles(map);
     leafletMap.current = map;
     // Staggered invalidateSize for reliable rendering
     const forceResize = () => { if (leafletMap.current) leafletMap.current.invalidateSize(true); };
