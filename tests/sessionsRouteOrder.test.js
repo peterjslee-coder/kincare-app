@@ -66,6 +66,7 @@ const EXPECTED = [
   "POST /:id/pending-tip",
   "POST /:id/propose-time-change",
   "PUT /:id/time-change/:proposalId/respond",
+  "PUT /:id/time-change/:proposalId/coverage-gap/close", // v1.171.0
   "GET /:id/time-change",
   "GET /:id/edit-draft",
   "PUT /:id/recipient",

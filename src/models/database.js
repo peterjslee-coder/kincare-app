@@ -4003,6 +4003,26 @@ async function initializeDatabase() {
         `ALTER TABLE hub_awake ADD COLUMN IF NOT EXISTS activity_minutes INTEGER NOT NULL DEFAULT 0`,
       ],
     },
+    {
+      // v1.171.0 — two changes, one release.
+      // hub_review_marks.inferred: Pete, 12/1: "I see a picture of my mom where she's definitely
+      // awake and then there's a bunch of noise and then a few minutes later there's another
+      // picture of my mom." Unmarked minutes between two "up" marks (30 minutes apart at most)
+      // are filled in as up, so the noises in between teach the Hub. An inferred mark is never
+      // typed by a person; any real mark on that minute replaces it.
+      // time_change_proposals.coverage_*: a change the family sent to the NEXT (or previous)
+      // caregiver so a back-to-back pair stays continuous (43f7c9a6). It can only be accepted
+      // or declined, never "cancel the visit", and a decline leaves a gap card for the family.
+      id: "107_hub_fill_between_coverage",
+      statements: [
+        `ALTER TABLE hub_review_marks ADD COLUMN IF NOT EXISTS inferred BOOLEAN NOT NULL DEFAULT FALSE`,
+        `ALTER TABLE time_change_proposals ADD COLUMN IF NOT EXISTS coverage_for_session_id TEXT`,
+        `ALTER TABLE time_change_proposals ADD COLUMN IF NOT EXISTS coverage_gap_start TEXT`,
+        `ALTER TABLE time_change_proposals ADD COLUMN IF NOT EXISTS coverage_gap_end TEXT`,
+        `ALTER TABLE time_change_proposals ADD COLUMN IF NOT EXISTS coverage_gap_closed_at TIMESTAMPTZ`,
+        `ALTER TABLE time_change_proposals ADD COLUMN IF NOT EXISTS coverage_gap_closed_by TEXT`,
+      ],
+    },
   ];
   for (const m of MIGRATIONS_V2) {
     if (applied.has(m.id)) continue;

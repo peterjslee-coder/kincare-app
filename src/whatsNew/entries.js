@@ -31,6 +31,35 @@ const WINDOW_DAYS = 45;
 
 const ENTRIES = [
   {
+    id: "coverage-ask-family",
+    version: "1.171.0",
+    date: "2026-12-01",
+    audience: ["family"],
+    title: "Back-to-back visits stay covered",
+    body: "When a caregiver asks to leave early or arrive late and that would leave a gap before or after another caregiver's visit, the request shows the gap and offers to ask the other caregiver to cover it. If they say no, you get a card to fill the gap.",
+    howTo: [
+      "Open a time change from a caregiver",
+      "Leave \"Also ask … to start at …\" ticked and tap Accept",
+      "If they say no, tap Request care on the card, or Family will cover",
+    ],
+    examples: ["Sam leaves at 3 instead of 5, so Jo is asked to start at 3", "Jo starts at 6, so Sam is asked to stay until 6"],
+    preview: "coverageAsk",
+  },
+  {
+    id: "coverage-ask-caregiver",
+    version: "1.171.0",
+    date: "2026-12-01",
+    audience: ["caregiver"],
+    title: "Asked to start earlier or stay later",
+    body: "When the caregiver before or after you changes their time, the family can ask whether you'll cover the gap. It's yes or no, at the same rate, and if you say no your visit stays exactly as it was.",
+    howTo: [
+      "Tap the notification or the time change on your home screen",
+      "Tap Yes, I can, or No, keep my time",
+    ],
+    examples: ["Can you start at 3:00 PM instead of 5:00 PM?"],
+    preview: "coverageAskCaregiver",
+  },
+  {
     id: "maps-back",
     version: "1.170.4",
     date: "2026-12-01",

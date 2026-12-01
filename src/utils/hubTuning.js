@@ -166,7 +166,39 @@ function suggestions(marks, tuning) {
   return { score, tiers, suggestions: out };
 }
 
+// ─── v1.171.0 — fill in between two "up" marks ───
+//
+// Pete, 12/1: "I see a picture of my mom where she's definitely awake and then there's a bunch
+// of noise and then a few minutes later there's another picture of my mom. I would like the
+// system to automatically recognize all the noises and persons captured in between… and label
+// that time as awake in order to train the model for those noises."
+//
+// clips: [{ id, takenAt }] in any order. marks: { [clipId]: verdict }, the person's OWN marks
+// only (inferred ones are recomputed from scratch, never chained). Returns the ids of unmarked
+// clips between two minutes marked "up" no more than FILL_MAX_MINUTES apart. A minute someone
+// marked as anything stays as they marked it and does not break the stretch: Betty can be up
+// while the TV is on.
+const FILL_MAX_MINUTES = 30;
+function fillBetween(clips, marks, maxMinutes = FILL_MAX_MINUTES) {
+  const m = marks || {};
+  const list = (Array.isArray(clips) ? clips : [])
+    .map((c) => ({ id: c.id, t: new Date(c.takenAt).getTime() }))
+    .filter((c) => c.id && Number.isFinite(c.t))
+    .sort((a, b) => a.t - b.t);
+  const out = [];
+  let anchor = null;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    if (m[c.id] !== "up") continue;
+    if (anchor !== null && c.t - list[anchor].t <= maxMinutes * 60000) {
+      for (let j = anchor + 1; j < i; j++) if (!m[list[j].id]) out.push(list[j].id);
+    }
+    anchor = i;
+  }
+  return out;
+}
+
 module.exports = {
   DEFAULTS, BOOLEANS, TIERS, VERDICTS, TIER_LABEL, cleanTuning, cleanSound, tierOf, reasonOf, verdictOf,
-  suggestions, MIN_MARKS, PERSON_MIN_RANGE,
+  suggestions, MIN_MARKS, PERSON_MIN_RANGE, fillBetween, FILL_MAX_MINUTES,
 };

@@ -56,15 +56,18 @@ router.get("/:id", async (req, res) => {
     const cr = await load(db, req.params.id);
     if (!cr) return res.status(404).json({ error: "Not found" });
     const clips = await R.listClips(db, cr.id);
-    const marks = await db.prepare("SELECT clip_id, verdict, counted, signals FROM hub_review_marks WHERE care_recipient_id = ? ORDER BY created_at").all(cr.id);
+    const marks = await db.prepare("SELECT clip_id, verdict, counted, signals, inferred FROM hub_review_marks WHERE care_recipient_id = ? ORDER BY created_at").all(cr.id);
     const byClip = {};
+    const between = {};
     const T0 = require("../utils/hubTuning");
-    for (const m of marks) if (m.clip_id) byClip[m.clip_id] = T0.verdictOf({ verdict: m.verdict, counted: !!m.counted });
-    for (const c of clips) c.mark = byClip[c.id] || null;
+    for (const m of marks) if (m.clip_id) { byClip[m.clip_id] = T0.verdictOf({ verdict: m.verdict, counted: !!m.counted }); between[m.clip_id] = !!m.inferred; }
+    // v1.171.0 — markBetween: filled in from the "up" marks either side, not tapped.
+    for (const c of clips) { c.mark = byClip[c.id] || null; c.markBetween = !!(c.mark && between[c.id]); }
     const T = require("../utils/hubTuning");
     const tuning = parseSimpleMode(cr.simple_mode).hub.tuning || T.cleanTuning(null);
     const parsed = marks.map((m) => { let g = {}; try { g = JSON.parse(m.signals || "{}"); } catch { g = {}; } return { verdict: m.verdict, counted: !!m.counted, signals: g }; });
-    res.json({ ...(await state(db, cr)), clips, tuning, defaults: T.DEFAULTS, ...T.suggestions(parsed, tuning) });
+    const filledIn = marks.filter((m) => m.inferred).length;
+    res.json({ ...(await state(db, cr)), clips, tuning, defaults: T.DEFAULTS, filledIn, fillMaxMinutes: T.FILL_MAX_MINUTES, ...T.suggestions(parsed, tuning) });
   } catch (err) {
     captureException(err, { where: "hubCheck: get" });
     res.status(500).json({ error: "Couldn't load that" });
@@ -127,6 +130,38 @@ router.post("/:id/delete", async (req, res) => {
 // v1.170.0 — what the minute really was: Betty up, someone else, the TV, or nothing.
 const VERDICTS = new Set(require("../utils/hubTuning").VERDICTS);
 
+// v1.171.0 — the minutes between two "up" marks, filled in (hubTuning.fillBetween). Recomputed
+// from the person's own marks after every mark, so taking a mark back takes its fill-ins with it.
+// Only fill-ins on minutes still saved are touched: once a clip is deleted its mark is training
+// data and stays.
+async function refillBetween(db, careRecipientId, userId) {
+  const T = require("../utils/hubTuning");
+  const clips = await db.prepare("SELECT id, taken_at FROM hub_review_clips WHERE care_recipient_id = ?").all(careRecipientId);
+  const own = await db.prepare(
+    "SELECT clip_id, verdict, counted FROM hub_review_marks WHERE care_recipient_id = ? AND clip_id IS NOT NULL AND inferred = FALSE"
+  ).all(careRecipientId);
+  const marks = {};
+  for (const m of own) marks[m.clip_id] = T.verdictOf({ verdict: m.verdict, counted: !!m.counted });
+  const fill = new Set(T.fillBetween(clips.map((c) => ({ id: c.id, takenAt: c.taken_at })), marks));
+  const { v4 } = require("uuid");
+  await db.transaction(async (tx) => {
+    const live = clips.map((c) => c.id);
+    if (live.length) {
+      await tx.prepare(
+        `DELETE FROM hub_review_marks WHERE care_recipient_id = ? AND inferred = TRUE AND clip_id IN (${live.map(() => "?").join(",")})`
+      ).run(careRecipientId, ...live);
+    }
+    for (const id of fill) {
+      const clip = await tx.prepare("SELECT counted, signals FROM hub_review_clips WHERE id = ?").get(id);
+      if (!clip) continue;
+      await tx.prepare(
+        "INSERT INTO hub_review_marks (id, care_recipient_id, clip_id, marked_by, verdict, counted, signals, inferred) VALUES (?, ?, ?, ?, 'up', ?, ?, TRUE) ON CONFLICT DO NOTHING"
+      ).run(v4(), careRecipientId, id, userId, !!clip.counted, clip.signals);
+    }
+  });
+  return fill.size;
+}
+
 // POST /:id/clips/:clipId/mark { verdict: "up" | "other" | "tv" | "nothing" | null }
 router.post("/:id/clips/:clipId/mark", async (req, res) => {
   try {
@@ -136,12 +171,17 @@ router.post("/:id/clips/:clipId/mark", async (req, res) => {
     const verdict = req.body && req.body.verdict;
     const clearing = verdict === null || verdict === undefined;
     if (!clearing && !VERDICTS.has(verdict)) return res.status(400).json({ error: "Unknown mark" });
-    // Only once the new mark is known to be good does the old one go.
+    // Only once the new mark is known to be good does the old one go (a fill-in included).
     await db.prepare("DELETE FROM hub_review_marks WHERE clip_id = ?").run(clip.id);
-    if (clearing) return res.json({ mark: null });
-    await db.prepare("INSERT INTO hub_review_marks (id, care_recipient_id, clip_id, marked_by, verdict, counted, signals) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(require("uuid").v4(), req.params.id, clip.id, req.user.id, verdict, !!clip.counted, clip.signals);
-    res.json({ mark: verdict });
+    if (!clearing) {
+      await db.prepare("INSERT INTO hub_review_marks (id, care_recipient_id, clip_id, marked_by, verdict, counted, signals, inferred) VALUES (?, ?, ?, ?, ?, ?, ?, FALSE)")
+        .run(require("uuid").v4(), req.params.id, clip.id, req.user.id, verdict, !!clip.counted, clip.signals);
+    }
+    // v1.171.0 — the minutes between "up" marks follow.
+    let filled = 0;
+    try { filled = await refillBetween(db, req.params.id, req.user.id); }
+    catch (e) { captureException(e, { where: "hubCheck: fill between" }); }
+    res.json({ mark: clearing ? null : verdict, filled });
   } catch (err) {
     captureException(err, { where: "hubCheck: mark" });
     res.status(500).json({ error: "Couldn't save that" });

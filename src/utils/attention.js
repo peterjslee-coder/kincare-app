@@ -37,6 +37,7 @@
 
 const { getTodayStringInZone, DEFAULT_TIMEZONE } = require("./timezone");
 const TimeChange = require("../../public/js/timeChange"); // v1.123.0
+const Coverage = require("./coverage"); // v1.171.0
 const { FEE_CAREGIVER_PROFILE_SQL } = require("./cancellationFee");
 const { careAccessFor } = require("./careAccess"); // v1.112.0
 const { readiness: bgReadiness } = require("./bgCheckRequest"); // v1.132.0
@@ -80,7 +81,7 @@ const name = (first, last) => [first, last].filter(Boolean).join(" ").trim() || 
 
 const EMPTY = {
   total: 0, reimbursements: 0, timeChanges: 0, timeChangeSessionId: null,
-  careTasks: 0, approvals: 0, safetyFlags: 0, messages: 0, emptyWeeks: 0, medUncovered: 0, seriesChanges: 0, cancelFees: 0, financialConcerns: 0, identity: 0, holdDeclined: 0, checkinOverdue: 0, dropInConsents: 0, items: [],
+  careTasks: 0, approvals: 0, safetyFlags: 0, messages: 0, emptyWeeks: 0, medUncovered: 0, seriesChanges: 0, cancelFees: 0, financialConcerns: 0, identity: 0, holdDeclined: 0, checkinOverdue: 0, dropInConsents: 0, coverageGaps: 0, items: [],
 };
 
 /**
@@ -225,8 +226,9 @@ async function attentionItemsFor(db, userId) {
   const changeRows = await safeRows("timeChanges", () => db.prepare(`
     SELECT tcp.id, tcp.session_id, tcp.proposed_by, tcp.original_time, tcp.proposed_time,
            tcp.original_duration, tcp.proposed_duration, tcp.reason, tcp.is_within_24h,
-           tcp.proposed_date,
+           tcp.proposed_date, tcp.original_date, tcp.coverage_for_session_id,
            cs.scheduled_date, cs.scheduled_time, cs.service_type,
+           cs.care_recipient_id, cs.caregiver_id, cs.duration_hours,
            cr.timezone AS tz, cr.first_name AS recipient_first,
            cu.first_name AS caregiver_first, cu.last_name AS caregiver_last,
            fu.first_name AS family_first, fu.last_name AS family_last
@@ -268,6 +270,44 @@ async function attentionItemsFor(db, userId) {
       AND cs.status NOT IN ('cancelled', 'completed', 'disputed')
     ORDER BY cs.scheduled_date, cs.scheduled_time
   `).all(userId));
+
+  // ── v1.171.0 — a coverage ask came back "no" (or ran out) and the gap is still there ──
+  //
+  // Tina now leaves at 3, Kay couldn't start early: Betty is alone 3–5. It counts: only the
+  // family can fill it. It clears when they say the family will cover it, or by itself once any
+  // visit (booked, requested or open) covers those minutes. Only visits still ahead.
+  const gapCandidates = await safeRows("coverageGaps", () => db.prepare(`
+    SELECT tcp.id, tcp.session_id, tcp.coverage_gap_start, tcp.coverage_gap_end, tcp.status,
+           cs.scheduled_date, cs.care_recipient_id,
+           cr.timezone AS tz, cr.first_name AS recipient_first,
+           cu.first_name AS caregiver_first,
+           ou.first_name AS other_first
+    FROM time_change_proposals tcp
+    JOIN care_sessions cs ON cs.id = tcp.session_id
+    LEFT JOIN caregiver_profiles cp ON cp.id = cs.caregiver_id
+    LEFT JOIN users cu ON cu.id = cp.user_id
+    LEFT JOIN care_sessions os ON os.id = tcp.coverage_for_session_id
+    LEFT JOIN caregiver_profiles op ON op.id = os.caregiver_id
+    LEFT JOIN users ou ON ou.id = op.user_id
+    LEFT JOIN care_recipients cr ON cr.id = cs.care_recipient_id
+    WHERE tcp.coverage_for_session_id IS NOT NULL
+      AND tcp.status IN ('rejected', 'expired')
+      AND tcp.coverage_gap_closed_at IS NULL
+      AND (tcp.proposed_by_user_id = ? OR cs.family_user_id = ?)
+      AND cs.scheduled_date::date >= CURRENT_DATE - 1
+    ORDER BY cs.scheduled_date
+    LIMIT 10
+  `).all(userId, userId));
+  const gapRows = [];
+  for (const g of gapCandidates) {
+    try {
+      const tz = g.tz || "America/New_York";
+      const day = String(g.scheduled_date || "").split("T")[0];
+      const ends = require("./timezone").buildDateTimeInZone(day, g.coverage_gap_end || "00:00", tz);
+      if (ends <= require("./timezone").getNowInZone(tz)) continue; // already behind us
+      if (await Coverage.gapStillOpen(db, g.care_recipient_id, day, g.coverage_gap_start, g.coverage_gap_end)) gapRows.push(g);
+    } catch { /* one bad row never hides the rest */ }
+  }
 
   // ── Someone waiting on ME to let them into InPlace ──
   //
@@ -739,6 +779,23 @@ async function attentionItemsFor(db, userId) {
   // `verb` is what the button says. `undoable` marks the ones with a real server-side undo;
   // the card gives every action a hold-then-send window, but only these can be taken back
   // after it closes.
+  // v1.171.0 — for a caregiver's change the family is answering: who else Accept will ask.
+  const coverageNotes = {};
+  for (const c of changeRows) {
+    if (c.proposed_by !== "caregiver" || c.coverage_for_session_id) continue;
+    try {
+      const gaps = await Coverage.coverageGaps(db,
+        { id: c.session_id, care_recipient_id: c.care_recipient_id, scheduled_date: c.scheduled_date, caregiver_id: c.caregiver_id },
+        c);
+      if (gaps.length) {
+        const who = c.recipient_first || "them";
+        coverageNotes[c.id] = gaps.map((g) => g.side === "after"
+          ? `Accepting also asks ${g.neighbor.caregiver_first || "the next caregiver"} to start at ${TimeChange.clock(Coverage.toMin(g.ask.time))} so ${who} isn't alone.`
+          : `Accepting also asks ${g.neighbor.caregiver_first || "the earlier caregiver"} to stay until ${TimeChange.clock(Coverage.toMin(g.gapEnd))} so ${who} isn't alone.`).join(" ");
+      }
+    } catch { /* the card still shows; it just doesn't say who else will be asked */ }
+  }
+
   const items = [
     ...idItems,
     ...dropInRows.map((r) => ({
@@ -850,9 +907,33 @@ async function attentionItemsFor(db, userId) {
         path: `/api/sessions/${c.session_id}/time-change/${c.id}/respond`,
         body: { action: "accept" },
       },
+      // v1.171.0 — what Accept also does, said before the tap. Open the visit to untick it.
+      ...(coverageNotes[c.id] ? { note: coverageNotes[c.id] } : {}),
       page: "dashboard",
       focus: `session:${c.session_id}`,
     })),
+    ...gapRows.map((g) => {
+      const day = TimeChange.dayOnly(g.scheduled_date) ? TimeChange.dateLabel(TimeChange.dayOnly(g.scheduled_date)) : "";
+      const span = `${TimeChange.clock(Coverage.toMin(g.coverage_gap_start))}\u2013${TimeChange.clock(Coverage.toMin(g.coverage_gap_end))}`;
+      const who = g.recipient_first || "Your loved one";
+      return {
+        kind: "coverageGap",
+        id: `coverageGap:${g.id}`,
+        sessionId: g.session_id,
+        title: `${g.caregiver_first || "The caregiver"} ${g.status === "expired" ? "didn't answer" : "can't change"}. ${who} is alone ${span}${day ? ` on ${day}` : ""}.`,
+        detail: g.other_first ? `${g.other_first}'s visit changed and left this gap.` : null,
+        forWhom: g.recipient_first || null,
+        tz: g.tz || null,
+        verb: "Request care",
+        action: null,
+        // AttentionCard opens the booking form for exactly this gap.
+        requestCare: { date: String(g.scheduled_date || "").split("T")[0], start: g.coverage_gap_start, end: g.coverage_gap_end, recipientId: g.care_recipient_id },
+        dismiss: { method: "PUT", path: `/api/sessions/${g.session_id}/time-change/${g.id}/coverage-gap/close`, label: "Family will cover" },
+        page: "dashboard",
+        focus: `session:${g.session_id}`,
+        note: "Request care for those hours, or tell us the family will cover it. This clears by itself once a visit covers it.",
+      };
+    }),
     ...sentChangeRows.map((c) => {
       const other = c.proposed_by === "caregiver" ? (c.family_first || "the family") : (c.caregiver_first || "your caregiver");
       const ch = TimeChange.describe({
@@ -1217,7 +1298,7 @@ async function attentionItemsFor(db, userId) {
     total: reimbursementRows.length + timeChanges + taskRows.length + approvalRows.length
       // v1.120.1 — unpaidRows: an approved reimbursement still to pay; the payer is the blocker.
       + unpaidRows.length + cancelFeeRows.length + financialConcernRows.length + safetyRows.length + holdDeclinedRows.length
-      + checkinOverdueRows.length + medUncoveredRows.length + seriesChangeRows.length + dropInRows.length, // v1.128.0; v1.138.0 medUncovered; v1.139.0 seriesChange; v1.156.1 dropIn
+      + checkinOverdueRows.length + medUncoveredRows.length + seriesChangeRows.length + dropInRows.length + gapRows.length, // v1.128.0; v1.138.0 medUncovered; v1.139.0 seriesChange; v1.156.1 dropIn; v1.171.0 coverage gap
     cancelFees: cancelFeeRows.length,
     holdDeclined: holdDeclinedRows.length, // v1.117.0
     checkinOverdue: checkinOverdueRows.length, // v1.128.0
@@ -1226,6 +1307,7 @@ async function attentionItemsFor(db, userId) {
     medUncovered: medUncoveredRows.length, // v1.138.0
     seriesChanges: seriesChangeRows.length, // v1.139.0
     dropInConsents: dropInRows.length, // v1.156.1
+    coverageGaps: gapRows.length, // v1.171.0
     paymentChecks: paymentArrivedRows.length, // v1.120.0, soft
     unpaidReimbursements: unpaidRows.length, // v1.120.1, counts
     reimbursements: reimbursementRows.length,

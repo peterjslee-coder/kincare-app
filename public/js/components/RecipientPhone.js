@@ -2324,8 +2324,13 @@ const ReviewMedia = ({ apiBase, clip }) => {
 const ReviewMark = ({ apiBase, clip, name, onMarked }) => {
   const { showToast } = useToast();
   const [mark, setMark] = useState(clip.mark || null);
+  // v1.171.0 — a mark here can change a neighbour's (the minutes between two "up" marks are
+  // filled in), so follow the list when it reloads.
+  useEffect(() => { setMark(clip.mark || null); }, [clip.mark, clip.markBetween]);
+  const between = !!(clip.markBetween && mark === clip.mark);
   const choose = async (verdict) => {
-    const next = mark === verdict ? null : verdict;
+    // Tapping a filled-in "up" makes it your own mark rather than clearing it.
+    const next = mark === verdict && !between ? null : verdict;
     try {
       const r = await apiFetch(`${apiBase}/clips/${clip.id}/mark`, { method: 'POST', body: JSON.stringify({ verdict: next }) });
       const d = await r.json().catch(() => ({}));
@@ -2334,14 +2339,25 @@ const ReviewMark = ({ apiBase, clip, name, onMarked }) => {
   };
   const opts = [['up', `${name || 'Them'} up`], ['other', 'Someone else'], ['tv', 'TV only'], ['nothing', 'Nothing']];
   return (
-    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }} data-testid="review-mark">
-      {opts.map(([v, label]) => (
-        <button key={v} type="button" onClick={() => choose(v)} aria-pressed={mark === v} data-verdict={v}
-          style={{ padding: '6px 10px', borderRadius: 8, fontSize: 12.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
-            border: `1px solid ${v === 'up' ? 'var(--color-success)' : 'var(--border-color)'}`,
-            background: mark === v ? (v === 'up' ? 'var(--color-success)' : 'var(--text-secondary)') : 'var(--bg-card)',
-            color: mark === v ? '#fff' : (v === 'up' ? 'var(--color-success)' : 'var(--text-primary)') }}>{mark === v ? '\u2713 ' : ''}{label}</button>
-      ))}
+    <div style={{ marginTop: 8 }}>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} data-testid="review-mark">
+        {opts.map(([v, label]) => {
+          const on = mark === v;
+          const soft = on && between; // filled in, not tapped: outlined, not solid
+          return (
+            <button key={v} type="button" onClick={() => choose(v)} aria-pressed={on} data-verdict={v} data-between={soft ? 'true' : undefined}
+              style={{ padding: '6px 10px', borderRadius: 8, fontSize: 12.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
+                border: `${soft ? 2 : 1}px ${soft ? 'dashed' : 'solid'} ${v === 'up' ? 'var(--color-success)' : 'var(--border-color)'}`,
+                background: on && !soft ? (v === 'up' ? 'var(--color-success)' : 'var(--text-secondary)') : 'var(--bg-card)',
+                color: on && !soft ? '#fff' : (v === 'up' ? 'var(--color-success)' : 'var(--text-primary)') }}>{on ? '\u2713 ' : ''}{label}{soft ? ' (between)' : ''}</button>
+          );
+        })}
+      </div>
+      {between && (
+        <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }} data-testid="mark-between">
+          Filled in: you marked {name || 'them'} up on both sides of this minute. Tap a choice to change it.
+        </div>
+      )}
     </div>
   );
 };
@@ -2368,6 +2384,12 @@ const TuningPanel = ({ apiBase, v, reload }) => {
       <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>Teaching the Hub</div>
       <div style={{ color: 'var(--text-secondary)' }}>
         {sc.marked ? `You've marked ${sc.marked}: ${sc.right} right, ${sc.wrong || 0} counted wrongly, ${sc.missed} missed.` : `Mark what each minute below really was. When a pattern is clear, a suggestion shows up here for you to apply.`}
+      </div>
+      {/* v1.171.0 — Pete, 12/1: the noises between two pictures of her awake are her, awake. */}
+      <div style={{ color: 'var(--text-secondary)', marginTop: 4 }} data-testid="hub-fill-between">
+        {v.filledIn
+          ? `${v.filledIn} minute${v.filledIn === 1 ? '' : 's'} filled in as ${name} up, because you marked ${name} up on both sides within ${v.fillMaxMinutes || 30} minutes. They count toward the suggestions.`
+          : `Mark ${name} up on two minutes within ${v.fillMaxMinutes || 30} minutes of each other and every unmarked minute between them is filled in as up too, so the sounds in between teach the Hub.`}
       </div>
       {(v.tiers || []).length > 0 && (
         <div data-testid="hub-tier-score" style={{ marginTop: 6, display: 'grid', gridTemplateColumns: 'auto auto', gap: '2px 12px', color: 'var(--text-secondary)' }}>

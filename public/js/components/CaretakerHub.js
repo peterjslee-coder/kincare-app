@@ -5223,22 +5223,32 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
         const p = timeChangeProposal;
         const s = p.session;
         const proposedByFamily = p.proposed_by === 'family';
+        // v1.171.0 — the family asking her to close a gap next to a back-to-back visit. A question,
+        // answered yes or no; never "cancel the visit" (the server refuses that too).
+        const coverage = !!p.coverage_for_session_id;
         const dur = s.durationHours || s.duration_hours || 2;
         const hourlyRate = dur > 0 && s.caregiverPayout > 0 ? (s.caregiverPayout / dur) : 28;
         const feeAmount = p.cancel_fee_hours ? (p.cancel_fee_hours * hourlyRate).toFixed(2) : null;
         return (
           <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
             <div style={{ background: 'var(--bg-surface)', borderRadius: 14, padding: 24, width: 420, maxWidth: '90vw' }}>
-              <h3 style={{ margin: '0 0 8px', fontSize: 17, color: 'var(--color-purple)' }}>⏰ Time Change Request</h3>
+              <h3 style={{ margin: '0 0 8px', fontSize: 17, color: 'var(--color-purple)' }}>{coverage
+                ? `⏰ Can you ${TimeChange.toMin(p.proposed_time) < TimeChange.toMin(p.original_time) ? `start at ${TimeChange.clock(TimeChange.toMin(p.proposed_time))}` : 'stay later'}?`
+                : '⏰ Time Change Request'}</h3>
               {/* v1.123.0 — the change in words first, then Was/New windows (TimeChangeSummary). */}
               <TimeChangeSummary proposal={p} session={s} proposerName={p.proposer_name || 'The family'} />
+              {coverage && (
+                <div data-testid="coverage-ask-caregiver" style={{ padding: '8px 10px', background: 'var(--color-success-bg)', borderRadius: 8, marginBottom: 12, fontSize: 12.5, color: 'var(--text-primary)', lineHeight: 1.5 }}>
+                  Same rate for the extra time. It's your call: if you say no, your visit stays exactly as it is.
+                </div>
+              )}
               {p.reason && (
                 <div style={{ padding: '8px 10px', background: 'var(--bg-neutral)', borderRadius: 8, marginBottom: 12, fontSize: 12, color: 'var(--text-primary)', fontStyle: 'italic' }}>
                   "{p.reason}"
                 </div>
               )}
               {/* Policy disclosure for caregiver reviewing family's late proposal */}
-              {proposedByFamily && p.is_within_24h === 1 && (
+              {proposedByFamily && !coverage && p.is_within_24h === 1 && (
                 <div style={{ padding: '8px 10px', background: 'var(--color-purple-bg)', borderRadius: 8, marginBottom: 14, fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                   <strong style={{ color: 'var(--color-purple)' }}>Late change policy:</strong> This change was requested within 24 hours of the session. If you decline, it counts as a late cancellation by the family and you're paid in full for the visit. You'll get a notification with the option to waive it if you'd rather.
                 </div>
@@ -5260,10 +5270,10 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
                   setTcRespondLoading(false);
                 }}
                   style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid var(--color-error)', background: 'var(--bg-surface)', color: 'var(--color-error)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-                  Decline
+                  {coverage ? 'No, keep my time' : 'Decline'}
                 </button>
                 {/* Cancel + collect fee (only if family proposed within 24h) */}
-                {proposedByFamily && p.is_within_24h === 1 && p.cancel_fee_hours > 0 && (
+                {proposedByFamily && !coverage && p.is_within_24h === 1 && p.cancel_fee_hours > 0 && (
                   <button disabled={tcRespondLoading} onClick={async () => {
                     setTcRespondLoading(true);
                     try {
@@ -5294,7 +5304,7 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
                   setTcRespondLoading(false);
                 }}
                   style={{ padding: '8px 14px', borderRadius: 8, border: 'none', background: 'var(--color-purple)', color: 'var(--text-on-primary)', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
-                  Accept New Time
+                  {coverage ? 'Yes, I can' : 'Accept New Time'}
                 </button>
               </div>
             </div>

@@ -81,6 +81,7 @@ const scripts = [
   "js/components/TimeRange.js", // v1.150.0 — start + end pickers (length is derived); request, change visit, series, proposals
   "js/components/ChangeVisitSheet.js", // v1.124.0 — change a booked visit (day, start, length); Dashboard, CaretakerHub and VisitDetailModal open it
   "js/components/TimeChangeSummary.js", // v1.123.0 — the time-change review sheet's top half; Dashboard and CaretakerHub use it
+  "js/components/CoverageAsk.js", // v1.171.0 — "Also ask Kay to start at 3:00 PM": the family's back-to-back box; Dashboard and VisitDetailModal use it
   "js/components/Dashboard.js",
   "js/components/LegalReadinessCard.js", // v1.110 — family legal & money readiness; CareProfile and the Documents Center render it
   "js/components/CareProfile.js",
