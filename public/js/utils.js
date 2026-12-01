@@ -15,6 +15,19 @@ try {
 } catch {}
 
 // ─── Phone formatting: (555) 123-4567 or international passthrough ───
+// ─── v1.170.4: OpenStreetMap tiles need to know which site is asking ───
+// The server sends `Referrer-Policy: no-referrer` (a good default for everything else), so
+// Leaflet's tile <img> requests went out with no Referer. OSM's tile usage policy now refuses
+// those, and every map tile rendered as a striped "Access blocked" image under our pins.
+// Sending just the origin (never the page path) satisfies the policy. Every map goes through
+// this one helper — tests/osmTiles.test.js fails if a component calls L.tileLayer directly.
+const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const addOsmTiles = window.addOsmTiles = (map) => L.tileLayer(OSM_TILE_URL, {
+  attribution: '&copy; OpenStreetMap contributors',
+  maxZoom: 18,
+  referrerPolicy: 'strict-origin-when-cross-origin',
+}).addTo(map);
+
 const formatPhone = window.formatPhone = (value, isInternational) => {
   if (!value) return '';
   if (isInternational) {

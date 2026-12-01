@@ -31,6 +31,21 @@ const WINDOW_DAYS = 45;
 
 const ENTRIES = [
   {
+    id: "maps-back",
+    version: "1.170.4",
+    date: "2026-12-01",
+    audience: ["family", "caregiver"],
+    title: "The maps are back",
+    body: "The maps in Find Nearby and Find Work were showing striped \"Access blocked\" squares under the pins. The map service now gets what it needs from us, so the streets show again.",
+    howTo: [
+      "Family: Caregivers, then Find Nearby",
+      "Caregivers: Find Work, then the map",
+      "Pinch or use + and - to zoom in on a neighborhood",
+    ],
+    examples: ["Who lives closest to Mom?", "Which open visits are near me today?"],
+    preview: "mapsBack",
+  },
+  {
     id: "hub-how-sure",
     version: "1.170.0",
     date: "2026-11-29",

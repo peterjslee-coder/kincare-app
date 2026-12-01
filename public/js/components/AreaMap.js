@@ -52,10 +52,7 @@ const AreaMap = window.AreaMap = () => {
       scrollWheelZoom: true,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 18,
-    }).addTo(map);
+    addOsmTiles(map);
 
     leafletMap.current = map;
     map.invalidateSize(true);
