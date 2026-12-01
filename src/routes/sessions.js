@@ -2987,6 +2987,226 @@ router.post("/:id/pending-tip", requireRole("family"), async (req, res) => {
   }
 });
 
+
+// v1.171.0 — back-to-back coverage (utils/coverage.js). The visit being changed, read the way
+// the time-change routes read it, plus what coverage needs.
+async function sessionForTimeChange(db, sessionId) {
+  return db.prepare(`
+    SELECT cs.*, cp.user_id AS caregiver_user_id,
+      cr.timezone AS care_timezone,
+      cu.first_name AS caregiver_first,
+      cu.first_name || ' ' || cu.last_name AS caregiver_name,
+      fu.first_name || ' ' || fu.last_name AS family_name,
+      cr.first_name || ' ' || cr.last_name AS recipient_name,
+      cr.first_name AS recipient_first
+    FROM care_sessions cs
+    LEFT JOIN caregiver_profiles cp ON cs.caregiver_id = cp.id
+    LEFT JOIN users cu ON cp.user_id = cu.id
+    LEFT JOIN users fu ON cs.family_user_id = fu.id
+    LEFT JOIN care_recipients cr ON cs.care_recipient_id = cr.id
+    WHERE cs.id = ?
+  `).get(sessionId);
+}
+
+/** [{ side, firstName, gapStart, gapEnd, askTime, askEnd }] for the family's review. */
+async function coveragePreview(db, sessionId, proposal) {
+  const Coverage = require("../utils/coverage");
+  const session = await sessionForTimeChange(db, sessionId);
+  if (!session) return [];
+  const gaps = await Coverage.coverageGaps(db, session, proposal);
+  return gaps.map((g) => ({
+    side: g.side, sessionId: g.neighbor.id, firstName: g.neighbor.caregiver_first || "The other caregiver",
+    gapStart: g.gapStart, gapEnd: g.gapEnd,
+    askTime: g.ask.time, askDuration: g.ask.duration,
+    askEnd: Coverage.clock(Coverage.toMin(g.ask.time) + Math.round(g.ask.duration * 60)),
+    nowTime: g.neighbor.scheduled_time, nowDuration: Number(g.neighbor.duration_hours),
+    nowEnd: Coverage.clock(Coverage.toMin(g.neighbor.scheduled_time) + Math.round(Number(g.neighbor.duration_hours) * 60)),
+  }));
+}
+
+/**
+ * After the family accepts `proposal` on `changed` (the row as it was BEFORE the update), ask the
+ * neighbouring caregiver(s) to close any gap it opened. Each ask is a family time change on her
+ * visit, marked as coverage. Never throws: the accept already happened.
+ */
+async function askForCoverage(app, db, changed, proposal, userId) {
+  const Coverage = require("../utils/coverage");
+  const asked = [];
+  let gaps = [];
+  try { gaps = await Coverage.coverageGaps(db, changed, proposal); } catch (e) { captureException(e, { where: "coverage: gaps" }); return asked; }
+  for (const g of gaps) {
+    try {
+      const neighbor = await sessionForTimeChange(db, g.neighbor.id);
+      if (!neighbor || neighbor.status !== "confirmed" || neighbor.pending_time_change_id) continue;
+      const who = changed.caregiver_first || String(changed.caregiver_name || "").split(" ")[0] || "The other caregiver";
+      const reason = g.side === "after"
+        ? `${who} is now leaving at ${formatTimeForDisplay(g.gapStart)}. Starting at ${formatTimeForDisplay(g.gapStart)} keeps ${neighbor.recipient_first || "them"} covered.`
+        : `${who} is now arriving at ${formatTimeForDisplay(g.gapEnd)}. Staying until ${formatTimeForDisplay(g.gapEnd)} keeps ${neighbor.recipient_first || "them"} covered.`;
+      const made = await createTimeChangeProposal(app, db, neighbor, {
+        sessionId: neighbor.id, proposedBy: "family", userId,
+        proposedTime: g.ask.time, hrs: g.ask.duration, reason, proposedDate: null,
+        coverage: { forSessionId: changed.id, gapStart: g.gapStart, gapEnd: g.gapEnd, side: g.side, otherFirst: who },
+      });
+      if (made && made.proposal) asked.push({ side: g.side, firstName: neighbor.caregiver_first, proposalId: made.proposal.id, sessionId: neighbor.id, askTime: g.ask.time, askDuration: g.ask.duration, gapStart: g.gapStart, gapEnd: g.gapEnd });
+    } catch (e) {
+      captureException(e, { where: "coverage: ask", sessionId: g.neighbor && g.neighbor.id });
+    }
+  }
+  return asked;
+}
+
+// v1.171.0 — the shared half of "ask for a different time": the deadline, the row, the pointer,
+// the socket event and the push. POST /:id/propose-time-change validates and authorizes, then
+// calls this; so does the coverage ask (utils/coverage.js) sent when the family accepts a change
+// that would leave a gap next to a back-to-back visit. `session` is the SELECT the route makes
+// (care_timezone, names, family_user_id, caregiver_user_id). Returns { proposal } or { status, error }.
+async function createTimeChangeProposal(app, db, session, { sessionId, proposedBy, userId, proposedTime, hrs, reason, proposedDate, coverage }) {
+    const proposedDuration = hrs;
+    // Check if within 24 hours
+    const careTz = session.care_timezone || "America/New_York";
+    const sessionDateTime = buildDateTimeInZone(
+      session.scheduled_date.split("T")[0],
+      session.scheduled_time || "00:00",
+      careTz
+    );
+    const hoursUntil = (sessionDateTime - getNowInZone(careTz)) / (1000 * 60 * 60);
+    const isWithin24h = hoursUntil < 24;
+
+    // v1.124.0 — the day. Same day unless a different one was asked for.
+    const originalDate = String(session.scheduled_date).split("T")[0];
+    const newDate = proposedDate ? String(proposedDate) : originalDate;
+    const dateChanged = newDate !== originalDate;
+    const newStart = buildDateTimeInZone(newDate, proposedTime, careTz);
+    if (dateChanged && newStart <= getNowInZone(careTz)) {
+      return { status: 400, error: "The new day and time have already passed — pick a time in the future." };
+    }
+    if (!dateChanged && String(proposedTime) === String(session.scheduled_time)
+        && Math.round(hrs * 60) === Math.round((parseFloat(session.duration_hours) || 0) * 60)) {
+      return { status: 400, error: "That's the same day, time and length as now — nothing to change." };
+    }
+
+    // Calculate overlap for cancellation fee reference
+    const origStartMin = parseTimeToMinutes(session.scheduled_time);
+    const origEndMin = origStartMin + session.duration_hours * 60;
+    const propStartMin = parseTimeToMinutes(proposedTime);
+    const propEndMin = propStartMin + proposedDuration * 60;
+    const overlapStart = Math.max(origStartMin, propStartMin);
+    const overlapEnd = Math.min(origEndMin, propEndMin);
+    // A different day overlaps the original window by nothing.
+    const overlapMinutes = dateChanged ? 0 : Math.max(0, overlapEnd - overlapStart);
+    const feeHours = session.duration_hours - (overlapMinutes / 60);
+
+    const proposalId = uuid();
+
+    // v1.106.13 — a deadline, because before this there was none and the request outlived
+    // the visit. 24 hours to answer, or the moment the visit starts, whichever comes first:
+    // there is no answering "can we move it to 3pm" at 3:30pm. expireStaleProposals sweeps
+    // it and clears pending_time_change_id, which is what unblocks the session.
+    //
+    // v1.124.0 — compare like with like. sessionDateTime is a shifted-frame Date, so the "time
+    // until it starts" is measured against getNowInZone and only then added to Date.now();
+    // the old Math.min(Date.now()+24h, sessionDateTime.getTime()) mixed the two frames and was
+    // off by the server's UTC offset. And a move to an EARLIER day ends the window at the
+    // earlier of the two starts.
+    const nowZ = getNowInZone(careTz);
+    let msToDeadline = Math.min(sessionDateTime - nowZ, newStart - nowZ);
+    // v1.128.0 — a change asked for AFTER the visit was due to start. Nov 14: Tina had
+    // accepted 8:00 by mistake; at ~8:15 Pete asked to move it to 9:00. The deadline above was
+    // "the original start", already 15 minutes gone, so the request was born expired — the
+    // sweeper (every 10 min, and on any dashboard load) cleared it, the visit stayed at 8:00,
+    // and the no-show poller cancelled it at 8:30 while she was on her way for 9:00. Once the
+    // original start has passed, the request stays open until the NEW start (at least 30 min).
+    if (msToDeadline <= 0) msToDeadline = Math.max(newStart - nowZ, 30 * 60 * 1000);
+    const expiresAtMs = Date.now() + Math.max(0, Math.min(24 * 60 * 60 * 1000, msToDeadline));
+    const expiresAt = new Date(expiresAtMs).toISOString();
+
+    // v1.106.13 — one transaction. The INSERT and the pointer that makes it findable are one
+    // fact: a proposal with no pointer is invisible to the dashboard and the Needs You feed
+    // (both join through pending_time_change_id), and a pointer with no proposal blocks every
+    // future time change on a row that does not exist. Neither half is safe alone.
+    await db.transaction(async (tx) => {
+      await tx.prepare(`
+        INSERT INTO time_change_proposals (id, session_id, proposed_by, proposed_by_user_id,
+          original_time, original_duration, proposed_time, proposed_duration,
+          status, is_within_24h, cancel_fee_hours, reason, created_at, expires_at,
+          original_date, proposed_date, coverage_for_session_id, coverage_gap_start, coverage_gap_end)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?)
+      `).run(
+        proposalId, sessionId, proposedBy, userId,
+        session.scheduled_time, session.duration_hours,
+        proposedTime, hrs,
+        // v1.171.0 — a coverage ask never carries a cancellation fee: it can't be answered by cancelling.
+        isWithin24h ? 1 : 0, coverage ? 0 : (feeHours > 0 ? feeHours : 0), reason || null, expiresAt,
+        originalDate, newDate,
+        coverage ? coverage.forSessionId : null, coverage ? coverage.gapStart : null, coverage ? coverage.gapEnd : null
+      );
+
+      await tx.prepare(
+        "UPDATE care_sessions SET pending_time_change_id = ?, updated_at = NOW() WHERE id = ?"
+      ).run(proposalId, sessionId);
+    });
+
+    // Notify the other party
+    const emitToUser = app.get("emitToUser");
+    const notifyUserId = proposedBy === "caregiver" ? session.family_user_id : session.caregiver_user_id;
+    const proposerName = proposedBy === "caregiver" ? session.caregiver_name : session.family_name;
+    // v1.123.0 — Pete (10/19): "a change for '9am to 9am' makes no sense." This body printed
+    // the start time before and after; Tina had kept the start and shortened the visit. It now
+    // says which day (today's visit was running when the push landed — it read as today's) and
+    // the part that moves: "Thu, Oct 22 visit: end at 3:00 PM instead of 5:00 PM (6 hr instead
+    // of 8 hr)". Names, a day and clock times — no health information (pushPhi rule).
+    const change = TimeChange.describe({
+      fromTime: session.scheduled_time, fromHours: session.duration_hours,
+      toTime: proposedTime, toHours: hrs,
+      fromDate: originalDate, toDate: newDate,
+    });
+    const visitDay = session.scheduled_date
+      ? formatDateRelative(String(session.scheduled_date).split("T")[0], careTz)
+      : "";
+
+    if (emitToUser) {
+      emitToUser(notifyUserId, "time_change_proposed", {
+        sessionId: sessionId,
+        proposalId,
+        proposedBy,
+        proposerName,
+        proposedTime,
+        proposedDuration: hrs,
+        proposedDate: newDate,
+        originalDate,
+        originalTime: session.scheduled_time,
+        originalDuration: session.duration_hours,
+        isWithin24h,
+        feeHours,
+        recipientName: session.recipient_name,
+      });
+    }
+
+    // Push notification
+    if (sendPushToUser) {
+      await sendPushToUser(notifyUserId, {
+        title: "⏰ Time Change Request",
+        body: (() => {
+          // v1.171.0 — a coverage ask says why, in a question she can answer from the lock screen.
+          if (coverage) {
+            return `Can you ${coverage.side === "before" ? "stay later for" : "start earlier for"} ${session.recipient_name}'s visit${visitDay ? ` ${TimeChange.onDay(visitDay)}` : ""}? ${coverage.otherFirst || "The other caregiver"}'s time changed, so this keeps ${String(session.recipient_name || "them").split(" ")[0]} covered. Tap to answer.`;
+          }
+          const tail = change.sub ? ` (${change.sub.charAt(0).toLowerCase() + change.sub.slice(1)})` : "";
+          // v1.124.0 — a different day reads "move … visit on Sat, Nov 7 to Sat, Nov 14".
+          if (change.dateChanged) {
+            return `${proposerName} wants to move ${session.recipient_name}'s visit ${TimeChange.onDay(visitDay || change.fromDate)} to ${change.toDate}${tail}. Tap to review.`;
+          }
+          return `${proposerName} wants ${session.recipient_name}'s visit${visitDay ? ` ${TimeChange.onDay(visitDay)}` : ""} to ${change.phrase || "change"}${tail}. Tap to review.`;
+        })(),
+        data: { type: "time_change", sessionId: sessionId, proposalId },
+      }, "time_change");
+    }
+
+    return {
+      proposal: { id: proposalId, proposedBy, proposedTime, proposedDuration: hrs, proposedDate: newDate, originalDate, isWithin24h, feeHours, status: "pending" },
+    };
+}
+
 // ─── POST /api/sessions/:id/propose-time-change ───
 // Caregiver or family proposes new start/end time for a confirmed session
 router.post("/:id/propose-time-change", async (req, res) => {
@@ -3056,143 +3276,11 @@ router.post("/:id/propose-time-change", async (req, res) => {
       return res.status(404).json({ error: "Session not found" });
     }
 
-    // Check if within 24 hours
-    const careTz = session.care_timezone || "America/New_York";
-    const sessionDateTime = buildDateTimeInZone(
-      session.scheduled_date.split("T")[0],
-      session.scheduled_time || "00:00",
-      careTz
-    );
-    const hoursUntil = (sessionDateTime - getNowInZone(careTz)) / (1000 * 60 * 60);
-    const isWithin24h = hoursUntil < 24;
-
-    // v1.124.0 — the day. Same day unless a different one was asked for.
-    const originalDate = String(session.scheduled_date).split("T")[0];
-    const newDate = proposedDate ? String(proposedDate) : originalDate;
-    const dateChanged = newDate !== originalDate;
-    const newStart = buildDateTimeInZone(newDate, proposedTime, careTz);
-    if (dateChanged && newStart <= getNowInZone(careTz)) {
-      return res.status(400).json({ error: "The new day and time have already passed — pick a time in the future." });
-    }
-    if (!dateChanged && String(proposedTime) === String(session.scheduled_time)
-        && Math.round(hrs * 60) === Math.round((parseFloat(session.duration_hours) || 0) * 60)) {
-      return res.status(400).json({ error: "That's the same day, time and length as now — nothing to change." });
-    }
-
-    // Calculate overlap for cancellation fee reference
-    const origStartMin = parseTimeToMinutes(session.scheduled_time);
-    const origEndMin = origStartMin + session.duration_hours * 60;
-    const propStartMin = parseTimeToMinutes(proposedTime);
-    const propEndMin = propStartMin + proposedDuration * 60;
-    const overlapStart = Math.max(origStartMin, propStartMin);
-    const overlapEnd = Math.min(origEndMin, propEndMin);
-    // A different day overlaps the original window by nothing.
-    const overlapMinutes = dateChanged ? 0 : Math.max(0, overlapEnd - overlapStart);
-    const feeHours = session.duration_hours - (overlapMinutes / 60);
-
-    const proposalId = uuid();
-
-    // v1.106.13 — a deadline, because before this there was none and the request outlived
-    // the visit. 24 hours to answer, or the moment the visit starts, whichever comes first:
-    // there is no answering "can we move it to 3pm" at 3:30pm. expireStaleProposals sweeps
-    // it and clears pending_time_change_id, which is what unblocks the session.
-    //
-    // v1.124.0 — compare like with like. sessionDateTime is a shifted-frame Date, so the "time
-    // until it starts" is measured against getNowInZone and only then added to Date.now();
-    // the old Math.min(Date.now()+24h, sessionDateTime.getTime()) mixed the two frames and was
-    // off by the server's UTC offset. And a move to an EARLIER day ends the window at the
-    // earlier of the two starts.
-    const nowZ = getNowInZone(careTz);
-    let msToDeadline = Math.min(sessionDateTime - nowZ, newStart - nowZ);
-    // v1.128.0 — a change asked for AFTER the visit was due to start. Nov 14: Tina had
-    // accepted 8:00 by mistake; at ~8:15 Pete asked to move it to 9:00. The deadline above was
-    // "the original start", already 15 minutes gone, so the request was born expired — the
-    // sweeper (every 10 min, and on any dashboard load) cleared it, the visit stayed at 8:00,
-    // and the no-show poller cancelled it at 8:30 while she was on her way for 9:00. Once the
-    // original start has passed, the request stays open until the NEW start (at least 30 min).
-    if (msToDeadline <= 0) msToDeadline = Math.max(newStart - nowZ, 30 * 60 * 1000);
-    const expiresAtMs = Date.now() + Math.max(0, Math.min(24 * 60 * 60 * 1000, msToDeadline));
-    const expiresAt = new Date(expiresAtMs).toISOString();
-
-    // v1.106.13 — one transaction. The INSERT and the pointer that makes it findable are one
-    // fact: a proposal with no pointer is invisible to the dashboard and the Needs You feed
-    // (both join through pending_time_change_id), and a pointer with no proposal blocks every
-    // future time change on a row that does not exist. Neither half is safe alone.
-    await db.transaction(async (tx) => {
-      await tx.prepare(`
-        INSERT INTO time_change_proposals (id, session_id, proposed_by, proposed_by_user_id,
-          original_time, original_duration, proposed_time, proposed_duration,
-          status, is_within_24h, cancel_fee_hours, reason, created_at, expires_at,
-          original_date, proposed_date)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, NOW(), ?, ?, ?)
-      `).run(
-        proposalId, req.params.id, proposedBy, userId,
-        session.scheduled_time, session.duration_hours,
-        proposedTime, hrs,
-        isWithin24h ? 1 : 0, feeHours > 0 ? feeHours : 0, reason || null, expiresAt,
-        originalDate, newDate
-      );
-
-      await tx.prepare(
-        "UPDATE care_sessions SET pending_time_change_id = ?, updated_at = NOW() WHERE id = ?"
-      ).run(proposalId, req.params.id);
+    const made = await createTimeChangeProposal(req.app, db, session, {
+      sessionId: req.params.id, proposedBy, userId, proposedTime, hrs, reason, proposedDate,
     });
-
-    // Notify the other party
-    const emitToUser = req.app.get("emitToUser");
-    const notifyUserId = proposedBy === "caregiver" ? session.family_user_id : session.caregiver_user_id;
-    const proposerName = proposedBy === "caregiver" ? session.caregiver_name : session.family_name;
-    // v1.123.0 — Pete (10/19): "a change for '9am to 9am' makes no sense." This body printed
-    // the start time before and after; Tina had kept the start and shortened the visit. It now
-    // says which day (today's visit was running when the push landed — it read as today's) and
-    // the part that moves: "Thu, Oct 22 visit: end at 3:00 PM instead of 5:00 PM (6 hr instead
-    // of 8 hr)". Names, a day and clock times — no health information (pushPhi rule).
-    const change = TimeChange.describe({
-      fromTime: session.scheduled_time, fromHours: session.duration_hours,
-      toTime: proposedTime, toHours: hrs,
-      fromDate: originalDate, toDate: newDate,
-    });
-    const visitDay = session.scheduled_date
-      ? formatDateRelative(String(session.scheduled_date).split("T")[0], careTz)
-      : "";
-
-    if (emitToUser) {
-      emitToUser(notifyUserId, "time_change_proposed", {
-        sessionId: req.params.id,
-        proposalId,
-        proposedBy,
-        proposerName,
-        proposedTime,
-        proposedDuration: hrs,
-        proposedDate: newDate,
-        originalDate,
-        originalTime: session.scheduled_time,
-        originalDuration: session.duration_hours,
-        isWithin24h,
-        feeHours,
-        recipientName: session.recipient_name,
-      });
-    }
-
-    // Push notification
-    if (sendPushToUser) {
-      await sendPushToUser(notifyUserId, {
-        title: "⏰ Time Change Request",
-        body: (() => {
-          const tail = change.sub ? ` (${change.sub.charAt(0).toLowerCase() + change.sub.slice(1)})` : "";
-          // v1.124.0 — a different day reads "move … visit on Sat, Nov 7 to Sat, Nov 14".
-          if (change.dateChanged) {
-            return `${proposerName} wants to move ${session.recipient_name}'s visit ${TimeChange.onDay(visitDay || change.fromDate)} to ${change.toDate}${tail}. Tap to review.`;
-          }
-          return `${proposerName} wants ${session.recipient_name}'s visit${visitDay ? ` ${TimeChange.onDay(visitDay)}` : ""} to ${change.phrase || "change"}${tail}. Tap to review.`;
-        })(),
-        data: { type: "time_change", sessionId: req.params.id, proposalId },
-      }, "time_change");
-    }
-
-    res.json({
-      proposal: { id: proposalId, proposedBy, proposedTime, proposedDuration: hrs, proposedDate: newDate, originalDate, isWithin24h, feeHours, status: "pending" },
-    });
+    if (made.error) return res.status(made.status || 400).json({ error: made.error });
+    res.json({ proposal: made.proposal });
   } catch (err) {
     console.error("Time change proposal error:", err);
     res.status(500).json({ error: "Failed to propose time change" });
@@ -3254,6 +3342,10 @@ router.put("/:id/time-change/:proposalId/respond", async (req, res) => {
     // visit on its own, and it is meaningless even when done by the legitimate proposer.
     if (proposal.proposed_by_user_id === userId) {
       return res.status(400).json({ error: "You proposed this change — the other person responds to it." });
+    }
+    // v1.171.0 — a coverage ask is a question, not a reason to cancel: yes or no only.
+    if (proposal.coverage_for_session_id && action === "cancel_with_review") {
+      return res.status(400).json({ error: "This only asks whether you can change your time. Say yes or no; your visit stays booked either way.", code: "COVERAGE_YES_NO" });
     }
 
     const emitToUser = req.app.get("emitToUser");
@@ -3354,7 +3446,15 @@ router.put("/:id/time-change/:proposalId/respond", async (req, res) => {
         }, "time_change");
       }
 
-      res.json({ ok: true, action: "accepted", newTime: proposal.proposed_time, newDuration: proposal.proposed_duration, newDate: toDay });
+      // v1.171.0 — keep a back-to-back pair continuous: the family accepting a caregiver's change
+      // also asks the neighbouring caregiver to close the gap, unless they unticked it.
+      let coverageAsked = [];
+      if (proposal.proposed_by === "caregiver" && (isResponderFamily || access.isAdmin) && !dayMoved
+          && !(req.body && req.body.askNeighbor === false)) {
+        coverageAsked = await askForCoverage(req.app, db, session, proposal, userId);
+      }
+
+      res.json({ ok: true, action: "accepted", newTime: proposal.proposed_time, newDuration: proposal.proposed_duration, newDate: toDay, coverageAsked });
 
     } else if (action === "reject") {
       // Reject — keep the original time. Both writes together: a rejected proposal whose
@@ -3497,6 +3597,30 @@ router.put("/:id/time-change/:proposalId/respond", async (req, res) => {
 
 // ─── GET /api/sessions/:id/time-change ───
 // Get pending time change proposal for a session
+// ─── v1.171.0 — PUT /api/sessions/:id/time-change/:proposalId/coverage-gap/close ───
+// "Family will cover": the family has the gap a declined coverage ask left, and says so. The
+// Needs-you card clears. The gap also clears by itself once a visit covers it (attention.js).
+router.put("/:id/time-change/:proposalId/coverage-gap/close", async (req, res) => {
+  try {
+    const db = await getDb();
+    const access = await sessionAccess(db, req.params.id, req.user.id);
+    if (!access) return res.status(404).json({ error: "Not found" });
+    const p = await db.prepare("SELECT id, coverage_for_session_id, coverage_gap_closed_at, status, proposed_by_user_id FROM time_change_proposals WHERE id = ? AND session_id = ?")
+      .get(req.params.proposalId, req.params.id);
+    if (!p || !p.coverage_for_session_id) return res.status(404).json({ error: "Not found" });
+    // The family who asked, or anyone who can manage the visit — never the caregiver who said no.
+    const mine = p.proposed_by_user_id === req.user.id;
+    if (!mine && (access.isCaregiver || !access.canManage)) return res.status(404).json({ error: "Not found" });
+    if (p.coverage_gap_closed_at) return res.status(409).json({ error: "Already handled", code: "ALREADY_RESPONDED" });
+    await db.prepare("UPDATE time_change_proposals SET coverage_gap_closed_at = NOW(), coverage_gap_closed_by = ? WHERE id = ?")
+      .run(req.user.id, p.id);
+    res.json({ ok: true });
+  } catch (err) {
+    captureException(err, { where: "sessions: close coverage gap" });
+    res.status(500).json({ error: "Couldn't save that" });
+  }
+});
+
 router.get("/:id/time-change", async (req, res) => {
   try {
     const db = await getDb();
@@ -3510,7 +3634,13 @@ router.get("/:id/time-change", async (req, res) => {
       WHERE tcp.session_id = ? AND tcp.status = 'pending'
       ORDER BY tcp.created_at DESC LIMIT 1
     `).get(req.params.id);
-    res.json({ proposal: proposal || null });
+    // v1.171.0 — what accepting would leave uncovered, for the family answering a caregiver's
+    // change ("This leaves Mom alone 3:00–5:00 PM · Also ask Kay to start at 3:00 PM").
+    let coverage = [];
+    if (proposal && proposal.proposed_by === "caregiver" && (access.isFamily || access.isAdmin)) {
+      try { coverage = await coveragePreview(db, req.params.id, proposal); } catch (e) { coverage = []; }
+    }
+    res.json({ proposal: proposal || null, coverage });
   } catch (err) {
     console.error("Time change fetch error:", err);
     res.status(500).json({ error: "Failed to fetch time change" });

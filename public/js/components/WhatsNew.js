@@ -25,6 +25,29 @@ const wnHead = { fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', te
 const wnPill = (bg, fg) => ({ padding: '4px 10px', borderRadius: 8, background: bg, color: fg, fontSize: 11, fontWeight: 700 });
 
 const WN_PREVIEWS = {
+  // v1.171.0 — the gap and the offer (made-up names)
+  coverageAsk: () => (
+    <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 12.5 }}>
+      <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 6 }}>{'\u23F0'} This leaves Mom alone 3:00{'\u2013'}5:00 PM</div>
+      <div style={{ display: 'flex', height: 16, borderRadius: 4, overflow: 'hidden', marginBottom: 8, fontSize: 9.5, fontWeight: 700, color: 'var(--text-on-primary)' }}>
+        <span style={{ flex: 6, background: 'var(--role-color)', paddingLeft: 4, lineHeight: '16px' }}>Sam</span>
+        <span style={{ flex: 2, background: 'repeating-linear-gradient(135deg, #d9711c 0 4px, #f6c99d 4px 7px)' }}></span>
+        <span style={{ flex: 4, background: '#2f6fb3', paddingLeft: 4, lineHeight: '16px' }}>Jo</span>
+      </div>
+      <div style={{ ...wnCard, border: '2px solid var(--color-success)', color: 'var(--text-primary)', marginBottom: 0 }}>{'\u2611'} <b>Also ask Jo to start at 3:00 PM</b></div>
+    </div>
+  ),
+  // v1.171.0 — the caregiver's yes or no (made-up names)
+  coverageAskCaregiver: () => (
+    <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 12.5 }}>
+      <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 6 }}>{'\u23F0'} Can you start at 3:00 PM?</div>
+      <div style={{ ...wnCard, color: 'var(--text-secondary)' }}>Sam is now leaving at 3:00 PM. Starting at 3:00 PM keeps Mom covered.</div>
+      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+        <span style={wnPill('var(--bg-surface)', 'var(--color-error)')}>No, keep my time</span>
+        <span style={wnPill('var(--color-purple)', 'var(--text-on-primary)')}>Yes, I can</span>
+      </div>
+    </div>
+  ),
   // v1.170.4 — the map is back under the pins (made-up names)
   mapsBack: () => (
     <div style={{ position: 'relative', height: 110, borderRadius: 12, border: '1px solid var(--border-color)', overflow: 'hidden',

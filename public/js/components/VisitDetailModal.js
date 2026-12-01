@@ -238,6 +238,7 @@ const VisitDetailModal = window.VisitDetailModal = ({ sessionId, role, onClose, 
   // time, and the answer buttons for whoever has to answer.
   const [pendingChange, setPendingChange] = useState(null);
   const [answering, setAnswering] = useState(false);
+  const [askNeighbor, setAskNeighbor] = useState(null); // v1.171.0 — CoverageAsk's box
   const pendingId = data && data.session ? data.session.pending_time_change_id : null;
   useEffect(() => {
     if (!sessionId || !pendingId) { setPendingChange(null); return; }
@@ -256,11 +257,15 @@ const VisitDetailModal = window.VisitDetailModal = ({ sessionId, role, onClose, 
     setAnswering(true);
     try {
       const r = await apiFetch(`/api/sessions/${sessionId}/time-change/${pendingChange.id}/respond`, {
-        method: 'PUT', body: JSON.stringify({ action }),
+        method: 'PUT', body: JSON.stringify({ action, ...(action === 'accept' && askNeighbor === false ? { askNeighbor: false } : {}) }),
       });
       if (r && (r.ok || r.status === 409)) {
         try { window.dispatchEvent(new Event('inplace:attention-stale')); } catch { /* nothing listening */ }
-        if (typeof showToast === 'function') showToast(action === 'accept' ? 'Accepted — the visit is updated' : 'Declined — the visit stays as it was', 'success');
+        const d = r.ok ? await r.json().catch(() => ({})) : {};
+        const asked = (d && d.coverageAsked) || [];
+        if (typeof showToast === 'function') showToast(action === 'accept'
+          ? (asked.length ? `Accepted. Asked ${asked.map((a) => a.firstName).join(' and ')} to cover the gap.` : 'Accepted — the visit is updated')
+          : 'Declined — the visit stays as it was', 'success');
         setPendingChange(null);
         const rr = await apiFetch(`/api/sessions/${sessionId}`);
         if (rr && rr.ok) setData(await rr.json());
@@ -929,6 +934,9 @@ const VisitDetailModal = window.VisitDetailModal = ({ sessionId, role, onClose, 
             <TimeChangeSummary proposal={pendingChange}
               session={{ date: data.session.scheduled_date, recipientName: data.session.recipient_name, timezone: data.session.care_timezone }}
               proposerName={changeIsMine ? 'You' : pendingChange.proposer_name} />
+            {!changeIsMine && role === 'family' && pendingChange.proposed_by === 'caregiver' && (
+              <CoverageAsk sessionId={sessionId} proposalId={pendingChange.id} recipientName={data.session.recipient_name} onChange={setAskNeighbor} />
+            )}
             {pendingChange.reason && (
               <div style={{ fontSize: 12.5, fontStyle: 'italic', color: 'var(--text-primary)', margin: '-4px 0 10px' }}>“{pendingChange.reason}”</div>
             )}

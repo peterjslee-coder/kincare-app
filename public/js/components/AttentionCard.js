@@ -79,6 +79,7 @@ const ATTENTION_KINDS = {
   timeChange:    { icon: '🕑', chip: 'SCHEDULE' },
   // v1.124.1 — a change you asked for, waiting on the other person. Soft: never counted.
   timeChangeSent: { icon: '🕑', chip: 'WAITING ON THEM' },
+  coverageGap:   { icon: '⏰', chip: 'GAP IN CARE' }, // v1.171.0
   careTask:      { icon: '✅', chip: 'CARE TASK' },
   approval:      { icon: '🔑', chip: 'ACCESS' },
   // v1.132.0 — a caregiver waiting for an admin to approve their background check.
@@ -335,6 +336,12 @@ const AttentionCard = window.AttentionCard = ({ onNavigate, only }) => {
   }, [done, load]);
 
   const open = React.useCallback((item) => {
+    // v1.171.0 — a coverage gap: open the booking form for exactly those hours.
+    if (item.requestCare && typeof window.__openRequestCareModal === 'function') {
+      window.__requestCareSpan = item.requestCare;
+      window.__openRequestCareModal(item.requestCare.date);
+      return;
+    }
     // Open the exact item, not just the page it lives on. Consumed by Dashboard /
     // CaretakerHub, which open the visit detail for `session:<id>`.
     if (item.focus) window.__pendingFocus = item.focus;

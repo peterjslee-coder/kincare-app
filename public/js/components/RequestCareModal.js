@@ -10,14 +10,20 @@ const RequestCareModal = window.RequestCareModal = ({ onClose }) => {
     }
     return '';
   });
-  const [time, setTime] = useState('08:00');
+  // v1.171.0 — opened from a coverage-gap card: the gap's start, end and loved one, filled in.
+  const [span] = useState(() => {
+    const sp = window.__requestCareSpan;
+    if (sp) delete window.__requestCareSpan;
+    return sp || null;
+  });
+  const [time, setTime] = useState(() => (span && span.start) || '08:00');
   const [expandedHour, setExpandedHour] = useState(null); // which hour pill is expanded to show :15/:30/:45
   const timeScrollRef = useRef(null);
   const [duration, setDuration] = useState('');
   // v1.150.0 — the END is what you set (or a length pill sets it for you); `duration` is worked
   // out from start and end. Moving the start keeps the end — Pete: "start time and end time are
   // the most important."
-  const [endTime, setEndTime] = useState('');
+  const [endTime, setEndTime] = useState(() => (span && span.end) || '');
   useEffect(() => {
     if (!endTime) return;
     const h = TimeRange.hoursBetween(time, endTime);
@@ -46,7 +52,7 @@ const RequestCareModal = window.RequestCareModal = ({ onClose }) => {
   const [proposedRate, setProposedRate] = useState('');
   const [localAvgRate, setLocalAvgRate] = useState(null);
   const [careRecipients, setCareRecipients] = useState([]);
-  const [selectedRecipientId, setSelectedRecipientId] = useState('');
+  const [selectedRecipientId, setSelectedRecipientId] = useState(() => (span && span.recipientId) || '');
   const [submitError, setSubmitError] = useState('');
   const [confirmationData, setConfirmationData] = useState(null); // { title, details[] }
   const [existingSessions, setExistingSessions] = useState([]);

@@ -435,6 +435,55 @@ describe("noticing when she is up", () => {
     expect((await A(h.request.post(`/api/admin/hub-check/${recipientId}/tuning`).send({ reset: true }))).body.tuning.talkCounts).toBe(false);
   });
 
+  // v1.171.0 — Pete, 12/1: "label that time as awake in order to train the model for those noises."
+  test("Hub check: the minutes between two 'up' marks are filled in, and follow the marks", async () => {
+    const admin = await h.createUser({ firstName: "Ad", lastName: "Min3", isAdmin: true });
+    await db.prepare("UPDATE users SET is_admin = 1 WHERE id = ?").run(admin.user.id);
+    const A = (r) => r.set(h.auth(admin.token));
+    await db.prepare("DELETE FROM hub_review_marks WHERE care_recipient_id = ?").run(recipientId);
+    await db.prepare("DELETE FROM hub_review_clips WHERE care_recipient_id = ?").run(recipientId);
+    const ids = {};
+    // Seen at 0, noises at 3 and 6, seen at 9; noise at 50, seen at 55 (too far from 9).
+    for (const [k, min, tier] of [["a", 0, "seen"], ["b", 3, "activity"], ["c", 6, "talking"], ["d", 9, "seen"], ["e", 50, "activity"], ["f", 55, "seen"]]) {
+      ids[k] = uuid();
+      await db.prepare(`INSERT INTO hub_review_clips (id, care_recipient_id, taken_at, counted, signals, expires_at)
+        VALUES (?, ?, NOW() - INTERVAL '2 hours' + (? * INTERVAL '1 minute'), ?, ?, NOW() + INTERVAL '72 hours')`)
+        .run(ids[k], recipientId, min, tier === "seen", JSON.stringify({ tier, person: tier === "seen" }));
+    }
+    const mark = (k, verdict) => A(h.request.post(`/api/admin/hub-check/${recipientId}/clips/${ids[k]}/mark`).send({ verdict }));
+    const view = async () => (await A(h.request.get(`/api/admin/hub-check/${recipientId}`))).body;
+    const of = (v, k) => v.clips.find((c) => c.id === ids[k]);
+
+    expect((await mark("a", "up")).body).toMatchObject({ mark: "up", filled: 0 });
+    expect((await mark("d", "up")).body).toMatchObject({ mark: "up", filled: 2 });
+    let v = await view();
+    expect(v.filledIn).toBe(2);
+    expect(of(v, "b")).toMatchObject({ mark: "up", markBetween: true });
+    expect(of(v, "c")).toMatchObject({ mark: "up", markBetween: true });
+    expect(of(v, "d")).toMatchObject({ mark: "up", markBetween: false });
+    expect(of(v, "e").mark).toBeNull();
+    // They count toward the training: activity and talking minutes now read as Betty up.
+    expect(v.tiers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ tier: "activity", up: 1 }), expect.objectContaining({ tier: "talking", up: 1 }),
+    ]));
+    // 46 minutes is too far to bridge.
+    expect((await mark("f", "up")).body.filled).toBe(2);
+    expect(of(await view(), "e").mark).toBeNull();
+    // A real mark on a filled-in minute replaces it and stays.
+    expect((await mark("b", "tv")).body).toMatchObject({ mark: "tv", filled: 1 });
+    v = await view();
+    expect(of(v, "b")).toMatchObject({ mark: "tv", markBetween: false });
+    expect(of(v, "c").markBetween).toBe(true);
+    // Taking back an anchor takes its fill-ins with it.
+    expect((await mark("d", null)).body).toMatchObject({ mark: null, filled: 0 });
+    v = await view();
+    expect(of(v, "c").mark).toBeNull();
+    expect(of(v, "b").mark).toBe("tv");
+    expect(v.filledIn).toBe(0);
+    await db.prepare("DELETE FROM hub_review_marks WHERE care_recipient_id = ?").run(recipientId);
+    await db.prepare("DELETE FROM hub_review_clips WHERE care_recipient_id = ?").run(recipientId);
+  });
+
   test("withdrawing stops everything at once", async () => {
     const r = await h.request.post(`/api/drop-in/${recipientId}/revoke`).set(h.auth(mom.token)).send({});
     expect(r.status).toBe(200);

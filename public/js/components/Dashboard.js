@@ -482,6 +482,7 @@ const Dashboard = window.Dashboard = ({ onNavigate, acceptingInvite }) => {
   const [timeChangeModal, setTimeChangeModal] = useState(null); // { sessionId, session } for proposing
   const [timeChangeProposal, setTimeChangeProposal] = useState(null); // fetched pending proposal for acknowledge
   const [tcRespondLoading, setTcRespondLoading] = useState(false);
+  const [tcAskNeighbor, setTcAskNeighbor] = useState(null); // v1.171.0 — CoverageAsk's box
 
   // In-app notifications (v1.56.0)
   const [notifications, setNotifications] = useState([]);
@@ -2853,6 +2854,8 @@ const Dashboard = window.Dashboard = ({ onNavigate, acceptingInvite }) => {
               <h3 style={{ margin: '0 0 8px', fontSize: 17, color: 'var(--color-purple)' }}>⏰ Time Change Request</h3>
               {/* v1.123.0 — the change in words first, then Was/New windows (TimeChangeSummary). */}
               <TimeChangeSummary proposal={p} session={s} proposerName={p.proposer_name} />
+              {/* v1.171.0 — a gap next to a back-to-back visit, and the offer to ask that caregiver. */}
+              {proposedByCaregiver && <CoverageAsk sessionId={s.id} proposalId={p.id} recipientName={s.recipientName} onChange={setTcAskNeighbor} />}
               {p.reason && (
                 <div style={{ padding: '8px 10px', background: 'var(--bg-neutral)', borderRadius: 8, marginBottom: 12, fontSize: 12, color: 'var(--text-primary)', fontStyle: 'italic' }}>
                   "{p.reason}"
@@ -2919,9 +2922,16 @@ const Dashboard = window.Dashboard = ({ onNavigate, acceptingInvite }) => {
                   setTcRespondLoading(true);
                   try {
                     const r = await apiFetch(`/api/sessions/${s.id}/time-change/${p.id}/respond`, {
-                      method: 'PUT', body: JSON.stringify({ action: 'accept' }),
+                      method: 'PUT', body: JSON.stringify({ action: 'accept', ...(tcAskNeighbor === false ? { askNeighbor: false } : {}) }),
                     });
-                    if (r?.ok) { try { window.dispatchEvent(new Event('inplace:attention-stale')); } catch {}  showToast('New time accepted!', 'success'); setTimeChangeProposal(null); fetchDashboard(); }
+                    if (r?.ok) {
+                      try { window.dispatchEvent(new Event('inplace:attention-stale')); } catch {}
+                      const d = await r.json().catch(() => ({}));
+                      // v1.171.0 — say who else was asked, so the next card isn't a surprise.
+                      const asked = (d && d.coverageAsked) || [];
+                      showToast(asked.length ? `New time accepted. Asked ${asked.map((a) => a.firstName).join(' and ')} to cover the gap.` : 'New time accepted!', 'success');
+                      setTimeChangeProposal(null); fetchDashboard();
+                    }
                   } catch {}
                   setTcRespondLoading(false);
                 }}

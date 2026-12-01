@@ -7,9 +7,9 @@ build red.
 
 Hand-written sections (§3 "Where is…") are preserved across regeneration; edit those freely.
 
-Structure at last generation: 690 HTTP routes across 72 mounts ·
+Structure at last generation: 691 HTTP routes across 72 mounts ·
 132 `CREATE TABLE` statements · 17 background jobs · 47 socket events
-(18 with no client listener) · 77 push event types · 66 `window.__*` globals.
+(18 with no client listener) · 77 push event types · 67 `window.__*` globals.
 
 ---
 
@@ -105,7 +105,7 @@ JSX is *not* compiled in the browser; Babel-standalone is not loaded. Editing an
 | `/api/scheduling` | `src/routes/nlScheduling.js` | 1 |  |
 | `/api/self-onboarding` | `src/routes/selfOnboarding.js` | 3 |  |
 | `/api/series-changes` | `src/routes/seriesChanges.js` | 5 |  |
-| `/api/sessions` | `src/routes/sessions.js` **+** `src/routes/offers.js` | 51 | ⚠️ **multi-file mount — routes for this prefix live in more than one file** |
+| `/api/sessions` | `src/routes/sessions.js` **+** `src/routes/offers.js` | 52 | ⚠️ **multi-file mount — routes for this prefix live in more than one file** |
 | `/api/sms` | `src/routes/smsWebhooks.js` | 13 |  |
 | `/api/video` | `src/routes/videoCall.js` | 1 |  |
 | `/api/waitlist` | `src/routes/waitlist.js` | 3 |  |
@@ -374,7 +374,7 @@ State travels through `window`, not props. This table is the registry.
 | `window.__openConversationId` | Messages.js, utils.js | 5 |
 | `window.__openEditRequest` | app.js | 7 |
 | `window.__openQuickAdd` | QuickAdd.js | 7 |
-| `window.__openRequestCareModal` | app.js, CareToolsSheet.js | 21 |
+| `window.__openRequestCareModal` | app.js, AttentionCard.js, CareToolsSheet.js | 23 |
 | `window.__openTaskCreate` | — | 1 |
 | `window.__originalSearch` | app.js | 4 |
 | `window.__pendingCall` | app.js, Messages.js, RecipientPhone.js | 25 |
@@ -394,6 +394,7 @@ State travels through `window`, not props. This table is the registry.
 | `window.__requestCareCaregiver` | app.js | 4 |
 | `window.__requestCareDate` | app.js | 4 |
 | `window.__requestCareEdit` | app.js | 3 |
+| `window.__requestCareSpan` | AttentionCard.js | 3 |
 | `window.__safeAreaBottom` | app.js | 12 |
 | `window.__safeAreaTop` | app.js | 7 |
 | `window.__sandboxMode` | app.js | 2 |

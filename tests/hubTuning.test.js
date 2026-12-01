@@ -84,3 +84,33 @@ test("marks from before tiers are read as the nearest verdict and tier", () => {
   expect(T.reasonOf({ person: false, motion: true })).toBe("near");
   expect(T.reasonOf({ tier: "activity", person: true })).toBe("activity");
 });
+
+// v1.171.0 — Pete, 12/1: the noises between two pictures of her awake are her, awake.
+describe("fillBetween", () => {
+  const at = (min) => new Date(Date.UTC(2026, 11, 1, 3, 0) + min * 60000).toISOString();
+  const clips = [
+    { id: "a", takenAt: at(0) }, { id: "b", takenAt: at(3) }, { id: "c", takenAt: at(6) },
+    { id: "d", takenAt: at(9) }, { id: "e", takenAt: at(50) }, { id: "f", takenAt: at(55) },
+  ];
+  test("fills the unmarked minutes between two up marks", () => {
+    expect(T.fillBetween(clips, { a: "up", d: "up" }).sort()).toEqual(["b", "c"]);
+  });
+  test("one up mark fills nothing", () => {
+    expect(T.fillBetween(clips, { a: "up" })).toEqual([]);
+  });
+  test("never across more than 30 minutes", () => {
+    expect(T.fillBetween(clips, { d: "up", f: "up" })).toEqual([]);
+    expect(T.FILL_MAX_MINUTES).toBe(30);
+  });
+  test("a minute someone marked keeps its mark and doesn't break the stretch", () => {
+    expect(T.fillBetween(clips, { a: "up", b: "tv", d: "up" })).toEqual(["c"]);
+  });
+  test("each pair fills on its own; order of the input doesn't matter", () => {
+    const shuffled = [clips[4], clips[0], clips[3], clips[1], clips[5], clips[2]];
+    expect(T.fillBetween(shuffled, { a: "up", c: "up", e: "up", f: "up" }).sort()).toEqual(["b"]);
+  });
+  test("garbage in, nothing out", () => {
+    expect(T.fillBetween(null, null)).toEqual([]);
+    expect(T.fillBetween([{ id: "x", takenAt: "not a date" }, { id: "y" }], { x: "up", y: "up" })).toEqual([]);
+  });
+});
