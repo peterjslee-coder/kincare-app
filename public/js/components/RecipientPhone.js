@@ -2198,6 +2198,9 @@ const HubNights = ({ recipientId, name }) => {
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [openDay, setOpenDay] = useState(null);
+  // v1.172.0 — "Wasn't her": the stretch waiting for a second tap, and the one being removed.
+  const [askRemove, setAskRemove] = useState(null);
+  const [removing, setRemoving] = useState(null);
   const fetchPage = async (before) => {
     const r = await apiFetch(`/api/drop-in/${recipientId}/nights${before ? '?before=' + before : ''}`);
     return r && r.ok ? r.json() : null;
@@ -2215,6 +2218,23 @@ const HubNights = ({ recipientId, name }) => {
   };
   const pct = (m) => `${Math.max(0, Math.min(100, (m / total) * 100))}%`;
   const ticks = ['6p', '9p', '12a', '3a', '6a', '9a'];
+  // Pete, 12/3: a wrong "up" goes out of the record at once, so the caregiver isn't told she
+  // was up when she wasn't. Only the shown nights reload; earlier pages stay as they were.
+  const removeStretch = async (e) => {
+    setRemoving(e.from);
+    try {
+      const r = await apiFetch(`/api/drop-in/${recipientId}/awake/remove`, { method: 'POST', body: JSON.stringify({ from: e.from, to: e.to }) });
+      if (r && r.ok) {
+        const fresh = await fetchPage(null);
+        if (fresh) { setData(fresh); setMore(fresh.more); }
+        if (typeof showToast === 'function') showToast(`Taken out: ${e.fromLabel}\u2013${e.toLabel}. The caregiver's check-in and this morning's note follow.`, 'success');
+      } else if (typeof showToast === 'function') {
+        const d = r ? await r.json().catch(() => ({})) : {};
+        showToast(d.error || "Couldn't change that", 'error');
+      }
+    } catch { if (typeof showToast === 'function') showToast("Couldn't change that", 'error'); }
+    setRemoving(null); setAskRemove(null);
+  };
   const latest = data.nights[0];
   return (
     <div data-testid="a11y-nights" style={{ border: '1px solid var(--border-color)', borderRadius: 12, padding: 14, background: 'var(--bg-card)', marginTop: 10 }}>
@@ -2240,12 +2260,29 @@ const HubNights = ({ recipientId, name }) => {
               <div style={{ margin: '6px 0 6px 68px', fontSize: 12.5, color: 'var(--text-secondary)' }}>
                 <div style={{ color: 'var(--text-primary)', marginBottom: 4 }}>{n.story}</div>
                 {n.entries.map((e, i) => (
-                  <div key={i} style={{ display: 'flex', gap: 8 }}>
+                  <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
                     <span style={{ minWidth: 128, fontVariantNumeric: 'tabular-nums', color: 'var(--text-primary)' }}>{e.fromLabel}{'–'}{e.toLabel}</span>
                     <span style={{ color: e.kind === 'up' ? '#1b7a3d' : 'var(--text-secondary)', fontWeight: e.kind === 'up' ? 700 : 400 }}>
                       {e.kind === 'up' ? `${NIGHT_SURE_LABEL[e.sure || 'seen']} · ${[e.person && 'person seen', e.motion && 'movement', e.talking && (e.sure === 'heard' ? null : 'talking'), e.touches && 'touching the screen'].filter(Boolean).join(', ') || 'no one in view'}`
                         : e.kind === 'quiet' ? 'Quiet (watching, nothing noticed)' : 'Not watching'}
                     </span>
+                    {/* v1.172.0 — Pete, 12/3: take a wrong "up" out of the record. Two taps. */}
+                    {e.kind === 'up' && (askRemove === e.from ? (
+                      <span style={{ display: 'inline-flex', gap: 6, alignItems: 'baseline' }} data-testid="night-remove-confirm">
+                        <span style={{ color: 'var(--text-primary)' }}>Take {e.fromLabel}{'–'}{e.toLabel} out?</span>
+                        <button type="button" onClick={() => removeStretch(e)} disabled={removing === e.from} data-testid="night-remove-yes"
+                          style={{ background: 'none', border: 'none', padding: '6px 4px', color: 'var(--color-error)', fontWeight: 700, fontSize: 12.5, cursor: 'pointer', fontFamily: 'inherit' }}>
+                          {removing === e.from ? 'Taking out…' : `Yes, ${name || 'they'} wasn\u2019t up`}
+                        </button>
+                        <button type="button" onClick={() => setAskRemove(null)}
+                          style={{ background: 'none', border: 'none', padding: '6px 4px', color: 'var(--text-secondary)', fontSize: 12.5, cursor: 'pointer', fontFamily: 'inherit' }}>Keep</button>
+                      </span>
+                    ) : (
+                      <button type="button" onClick={() => setAskRemove(e.from)} data-testid="night-remove"
+                        style={{ background: 'none', border: 'none', padding: '6px 4px', color: 'var(--text-secondary)', textDecoration: 'underline', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>
+                        Wasn{'\u2019'}t {name || 'them'}
+                      </button>
+                    ))}
                   </div>
                 ))}
               </div>

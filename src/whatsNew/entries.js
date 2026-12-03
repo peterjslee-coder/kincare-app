@@ -31,6 +31,21 @@ const WINDOW_DAYS = 45;
 
 const ENTRIES = [
   {
+    id: "hub-nights-correct",
+    version: "1.172.0",
+    date: "2026-12-03",
+    audience: ["family"],
+    title: "Fix a wrong night on the Hub",
+    body: "If the Hub says your loved one was up when they weren't, take that time out of the Nights list. The night's summary, the caregiver's check-in and the morning note all change right away.",
+    howTo: [
+      "Open Care Team, then Accessibility Options and the Hub's Nights",
+      "Tap a night to see its times",
+      "Tap \"Wasn't …\" next to a wrong time, then confirm",
+    ],
+    examples: ["Mom wasn't up at 2 AM; the TV was on", "That was Sam visiting, not Mom"],
+    preview: "hubNightsCorrect",
+  },
+  {
     id: "coverage-ask-family",
     version: "1.171.0",
     date: "2026-12-01",

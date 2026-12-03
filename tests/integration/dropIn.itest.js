@@ -484,6 +484,91 @@ describe("noticing when she is up", () => {
     await db.prepare("DELETE FROM hub_review_clips WHERE care_recipient_id = ?").run(recipientId);
   });
 
+  // v1.172.0 — Pete, 12/3: "When I review and delete the uptimes, need to update immediately.
+  // Otherwise, it's going to tell the caregiver bad information when she shows up."
+  test("a mark corrects the record at once: TV cuts a counted minute, Betty up puts a missed one in", async () => {
+    const admin = await h.createUser({ firstName: "Ad", lastName: "Min4", isAdmin: true });
+    await db.prepare("UPDATE users SET is_admin = 1 WHERE id = ?").run(admin.user.id);
+    const A = (r) => r.set(h.auth(admin.token));
+    await db.prepare("DELETE FROM hub_review_marks WHERE care_recipient_id = ?").run(recipientId);
+    await db.prepare("DELETE FROM hub_review_clips WHERE care_recipient_id = ?").run(recipientId);
+    await db.prepare("DELETE FROM hub_awake WHERE care_recipient_id = ?").run(recipientId);
+    // One stretch 3:00–3:20 "up", and the minutes the Hub saved inside it.
+    const base = Date.now() - 5 * 3600000;
+    const at = (min) => new Date(base + min * 60000).toISOString();
+    await db.prepare(`INSERT INTO hub_awake (id, care_recipient_id, started_at, ended_at, motion_minutes, voice_minutes, touches, person_minutes, talk_minutes, activity_minutes, last_person_at)
+      VALUES (?, ?, ?, ?, 20, 0, 0, 20, 0, 0, ?)`).run(uuid(), recipientId, at(0), at(20), at(19));
+    const clip = async (min, counted) => {
+      const id = uuid();
+      await db.prepare(`INSERT INTO hub_review_clips (id, care_recipient_id, taken_at, counted, signals, expires_at) VALUES (?, ?, ?, ?, ?, NOW() + INTERVAL '72 hours')`)
+        .run(id, recipientId, at(min), counted, JSON.stringify({ tier: counted ? "seen" : "talking", person: counted, motion: true }));
+      return id;
+    };
+    const c10 = await clip(10, true), c40 = await clip(40, false);
+    const mark = (id, verdict) => A(h.request.post(`/api/admin/hub-check/${recipientId}/clips/${id}/mark`).send({ verdict }));
+    const ups = async () => (await db.prepare("SELECT started_at, ended_at, from_clip_id FROM hub_awake WHERE care_recipient_id = ? ORDER BY started_at").all(recipientId))
+      .map((r) => [Math.round((new Date(r.started_at) - base) / 60000 * 10) / 10, Math.round((new Date(r.ended_at) - base) / 60000 * 10) / 10]);
+    // A morning note already written from the old record.
+    const noteId = uuid();
+    await db.prepare("INSERT INTO recipient_notes (id, care_recipient_id, author_id, content, note_type) VALUES (?, ?, ?, ?, 'hub_night')")
+      .run(noteId, recipientId, leader.user.id, "From the InPlace Hub: old wording");
+
+    // "TV" on the minute ending at :10 cuts 9:00–10:05 out of the stretch.
+    const r1 = await mark(c10, "tv");
+    expect(r1.status).toBe(200);
+    expect(r1.body.corrected).toBeGreaterThan(0);
+    expect(await ups()).toEqual([[0, 9], [10.1, 20]]);
+    // The morning note follows (re-worded, or gone when nothing's left worth saying).
+    const n1 = await db.prepare("SELECT content FROM recipient_notes WHERE id = ?").get(noteId);
+    expect(!n1 || n1.content !== "From the InPlace Hub: old wording").toBe(true);
+    expect(["updated", "removed"]).toContain(r1.body.note);
+
+    // Taking the mark back puts the Hub's own answer back.
+    await mark(c10, null);
+    const back = await ups();
+    expect(back.some(([f, t]) => f <= 9 && t >= 10)).toBe(true);
+    // "Someone else" cuts it again; "Betty up" keeps it.
+    await mark(c10, "other");
+    expect((await ups()).some(([f, t]) => f <= 9.5 && t >= 9.6)).toBe(false);
+    await mark(c10, "up");
+    expect((await ups()).some(([f, t]) => f <= 9.5 && t >= 9.6)).toBe(true);
+
+    // A missed minute marked "Betty up" goes in, and comes back out when the mark does.
+    await mark(c40, "up");
+    expect((await ups()).some(([f, t]) => f === 39 && t === 40)).toBe(true);
+    await mark(c40, "nothing");
+    expect((await ups()).some(([f, t]) => f <= 39.5 && t >= 39.6)).toBe(false);
+
+    // The mark keeps its minute's time, so deleting the clip doesn't lose where it was.
+    const m = await db.prepare("SELECT taken_at FROM hub_review_marks WHERE clip_id = ?").get(c10);
+    expect(new Date(m.taken_at).toISOString()).toBe(at(10));
+    await db.prepare("DELETE FROM hub_review_marks WHERE care_recipient_id = ?").run(recipientId);
+    await db.prepare("DELETE FROM hub_review_clips WHERE care_recipient_id = ?").run(recipientId);
+    await db.prepare("DELETE FROM hub_awake WHERE care_recipient_id = ?").run(recipientId);
+    await db.prepare("DELETE FROM recipient_notes WHERE id = ?").run(noteId);
+  });
+
+  test("\"Wasn't her\": the leader takes a stretch out of a night; no one else can", async () => {
+    await db.prepare("DELETE FROM hub_awake WHERE care_recipient_id = ?").run(recipientId);
+    const base = Date.now() - 6 * 3600000;
+    const at = (min) => new Date(base + min * 60000).toISOString();
+    await db.prepare(`INSERT INTO hub_awake (id, care_recipient_id, started_at, ended_at, motion_minutes, voice_minutes, touches, person_minutes, talk_minutes, activity_minutes)
+      VALUES (?, ?, ?, ?, 5, 0, 0, 5, 0, 0)`).run(uuid(), recipientId, at(0), at(30));
+    const path = `/api/drop-in/${recipientId}/awake/remove`;
+    const body = { from: at(5), to: at(15) };
+    expect((await h.request.post(path).set(h.auth(sister.token)).send(body)).status).toBe(403);
+    expect((await h.request.post(path).set(h.auth(stranger.token)).send(body)).status).toBe(404);
+    expect((await h.request.post(path).set(h.auth(leader.token)).send({ from: at(15), to: at(5) })).status).toBe(400);
+    const ok = await h.request.post(path).set(h.auth(leader.token)).send(body);
+    expect(ok.status).toBe(200);
+    expect(ok.body.removed).toBe(1);
+    const rows = await db.prepare("SELECT started_at, ended_at FROM hub_awake WHERE care_recipient_id = ? ORDER BY started_at").all(recipientId);
+    expect(rows.map((r) => [new Date(r.started_at).toISOString(), new Date(r.ended_at).toISOString()])).toEqual([[at(0), at(5)], [at(15), at(30)]]);
+    const log = await db.prepare("SELECT 1 FROM consent_audit_log WHERE care_recipient_id = ? AND event_type = 'hub_awake_removed'").get(recipientId);
+    expect(log).toBeTruthy();
+    await db.prepare("DELETE FROM hub_awake WHERE care_recipient_id = ?").run(recipientId);
+  });
+
   test("withdrawing stops everything at once", async () => {
     const r = await h.request.post(`/api/drop-in/${recipientId}/revoke`).set(h.auth(mom.token)).send({});
     expect(r.status).toBe(200);

@@ -329,6 +329,34 @@ router.post("/:recipientId/awake", async (req, res) => {
   }
 });
 
+// ─── v1.172.0 — POST /:recipientId/awake/remove { from, to } — "Wasn't her" ───
+// Pete, 12/3: he reviewed a night of wrong "up" minutes and deleted them, but the report still
+// said she was up then — and the caregiver reads it at check-in. The leader can now take a
+// stretch out of the record from the Nights list. The record, the night story, the caregiver's
+// check-in and the morning note all follow at once (utils/hubRecord.js). Logged.
+router.post("/:recipientId/awake/remove", async (req, res) => {
+  try {
+    if (req.user.impersonatedBy) return res.status(403).json({ error: "Not while viewing as someone else." });
+    const db = await getDb();
+    const a = await access(db, req);
+    if (a.status !== 200 || a.herself) return res.status(404).json({ error: "Not found" });
+    if (!(await D.isLeader(db, a.cr, req.user.id))) return res.status(403).json({ error: "Only the team leader can change this" });
+    const from = new Date(req.body && req.body.from), to = new Date(req.body && req.body.to);
+    if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || to <= from) return res.status(400).json({ error: "Which times?" });
+    if (to - from > 16 * 3600000) return res.status(400).json({ error: "That's more than a night" });
+    if (Date.now() - from.getTime() > 60 * 86400000 || to.getTime() > Date.now() + 60000) return res.status(400).json({ error: "Only the last 60 days" });
+    const H = require("../utils/hubRecord");
+    const removed = await H.carve(db, a.cr.id, from, to);
+    const note = removed ? await H.refreshNightNote(db, a.cr.id) : null;
+    await D.audit(db, a.cr.id, req.user.id, "hub_awake_removed",
+      `Took ${from.toISOString()}–${to.toISOString()} out of the Hub's record ("wasn't them")`, { from: from.toISOString(), to: to.toISOString(), rows: removed, note });
+    res.json({ removed, note });
+  } catch (err) {
+    captureException(err, { where: "dropIn: awake remove" });
+    res.status(500).json({ error: "Couldn't change that" });
+  }
+});
+
 // ─── v1.164.0 — checking the noticing (utils/hubReview.js) ───
 const R = require("../utils/hubReview");
 
