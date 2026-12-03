@@ -25,6 +25,17 @@ const wnHead = { fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', te
 const wnPill = (bg, fg) => ({ padding: '4px 10px', borderRadius: 8, background: bg, color: fg, fontSize: 11, fontWeight: 700 });
 
 const WN_PREVIEWS = {
+  // v1.172.0 — taking a wrong time out of a night (made-up times)
+  hubNightsCorrect: () => (
+    <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 12.5 }}>
+      <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 8 }}>{'\u{1F319}'} Mom was awake until about 9 PM.</div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', color: 'var(--text-secondary)' }}>
+        <span style={{ minWidth: 110, color: 'var(--text-primary)' }}>2:09 AM{'\u2013'}2:21 AM</span>
+        <span style={{ color: 'var(--color-success)', fontWeight: 700 }}>Up</span>
+      </div>
+      <div style={{ marginTop: 4, color: 'var(--text-primary)' }}>Take 2:09 AM{'\u2013'}2:21 AM out? <b style={{ color: 'var(--color-error)' }}>Yes, Mom wasn{'\u2019'}t up</b></div>
+    </div>
+  ),
   // v1.171.0 — the gap and the offer (made-up names)
   coverageAsk: () => (
     <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 12.5 }}>

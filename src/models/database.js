@@ -4023,6 +4023,21 @@ async function initializeDatabase() {
         `ALTER TABLE time_change_proposals ADD COLUMN IF NOT EXISTS coverage_gap_closed_by TEXT`,
       ],
     },
+    {
+      // v1.172.0 — Pete, 12/3: "When I review and delete the uptimes, need to update immediately.
+      // Otherwise, it's going to tell the caregiver bad information when she shows up."
+      // A mark now corrects hub_awake (utils/hubRecord.js): "TV / Nothing / Someone else" on a
+      // minute it counted takes that minute out; "Betty up" on one it missed puts it in.
+      // hub_awake.from_clip_id: a row a mark put in (so a changed mark can take it back out).
+      // hub_review_marks.taken_at: the minute's time, kept after the clip is deleted (the clip
+      // row held the only copy, so marks reviewed and deleted before this can't be placed).
+      id: "108_hub_marks_correct_record",
+      statements: [
+        `ALTER TABLE hub_awake ADD COLUMN IF NOT EXISTS from_clip_id TEXT`,
+        `CREATE INDEX IF NOT EXISTS idx_hub_awake_from_clip ON hub_awake(from_clip_id) WHERE from_clip_id IS NOT NULL`,
+        `ALTER TABLE hub_review_marks ADD COLUMN IF NOT EXISTS taken_at TIMESTAMPTZ`,
+      ],
+    },
   ];
   for (const m of MIGRATIONS_V2) {
     if (applied.has(m.id)) continue;

@@ -35,13 +35,15 @@ beforeAll(async () => {
 
 afterAll(async () => { await stopHarness(h); });
 
+// v1.172.0 — today, not a fixed date: a pinned '2026-12-01' aged out of the caregiver's dashboard on 12/3.
+const TODAY = require("../../src/utils/timezone").getTodayStringInZone("America/New_York");
 async function visit(status, instructions = "Help her shower.") {
   const id = uuid();
   await db.prepare(`
     INSERT INTO care_sessions (id, care_recipient_id, family_user_id, caregiver_id, service_type,
                                status, scheduled_date, scheduled_time, duration_hours, special_instructions, created_at)
-    VALUES (?, ?, ?, ?, 'companionship', ?, '2026-12-01', '10:00', 2, ?, NOW())
-  `).run(id, recipientId, family.user.id, tinaProfileId, status, instructions);
+    VALUES (?, ?, ?, ?, 'companionship', ?, ?, '10:00', 2, ?, NOW())
+  `).run(id, recipientId, family.user.id, tinaProfileId, status, TODAY, instructions);
   return id;
 }
 const row = (id) => db.prepare("SELECT * FROM care_sessions WHERE id = ?").get(id);

@@ -152,36 +152,67 @@ async function refillBetween(db, careRecipientId, userId) {
       ).run(careRecipientId, ...live);
     }
     for (const id of fill) {
-      const clip = await tx.prepare("SELECT counted, signals FROM hub_review_clips WHERE id = ?").get(id);
+      const clip = await tx.prepare("SELECT counted, signals, taken_at FROM hub_review_clips WHERE id = ?").get(id);
       if (!clip) continue;
       await tx.prepare(
-        "INSERT INTO hub_review_marks (id, care_recipient_id, clip_id, marked_by, verdict, counted, signals, inferred) VALUES (?, ?, ?, ?, 'up', ?, ?, TRUE) ON CONFLICT DO NOTHING"
-      ).run(v4(), careRecipientId, id, userId, !!clip.counted, clip.signals);
+        "INSERT INTO hub_review_marks (id, care_recipient_id, clip_id, marked_by, verdict, counted, signals, inferred, taken_at) VALUES (?, ?, ?, ?, 'up', ?, ?, TRUE, ?) ON CONFLICT DO NOTHING"
+      ).run(v4(), careRecipientId, id, userId, !!clip.counted, clip.signals, clip.taken_at);
     }
   });
   return fill.size;
+}
+
+// v1.172.0 — after a mark: every minute whose answer may have changed (the one marked, and any
+// filled in or un-filled between "up" marks) is set to what the family now says, or back to
+// what the Hub said when no one says otherwise (utils/hubRecord.js).
+async function correctRecord(db, careRecipientId, clipId, filledBefore, filledAfter) {
+  const H = require("../utils/hubRecord");
+  const T = require("../utils/hubTuning");
+  const ids = new Set([clipId]);
+  for (const id of filledBefore) if (!filledAfter.has(id)) ids.add(id);
+  for (const id of filledAfter) if (!filledBefore.has(id)) ids.add(id);
+  let corrected = 0;
+  for (const id of ids) {
+    const c = await db.prepare("SELECT id, counted, signals, taken_at FROM hub_review_clips WHERE id = ? AND care_recipient_id = ?").get(id, careRecipientId);
+    if (!c) continue;
+    const m = await db.prepare("SELECT verdict, counted FROM hub_review_marks WHERE clip_id = ?").get(id);
+    const said = m ? T.verdictOf({ verdict: m.verdict, counted: !!m.counted }) : null;
+    const up = said ? said === "up" : !!c.counted;
+    corrected += await H.setMinute(db, careRecipientId, { clipId: id, takenAt: c.taken_at, signals: c.signals, up });
+  }
+  const note = corrected ? await H.refreshNightNote(db, careRecipientId) : null;
+  return { corrected, note };
 }
 
 // POST /:id/clips/:clipId/mark { verdict: "up" | "other" | "tv" | "nothing" | null }
 router.post("/:id/clips/:clipId/mark", async (req, res) => {
   try {
     const db = await getDb();
-    const clip = await db.prepare("SELECT id, counted, signals FROM hub_review_clips WHERE id = ? AND care_recipient_id = ?").get(req.params.clipId, req.params.id);
+    const clip = await db.prepare("SELECT id, counted, signals, taken_at FROM hub_review_clips WHERE id = ? AND care_recipient_id = ?").get(req.params.clipId, req.params.id);
     if (!clip) return res.status(404).json({ error: "That minute was already deleted" });
     const verdict = req.body && req.body.verdict;
     const clearing = verdict === null || verdict === undefined;
     if (!clearing && !VERDICTS.has(verdict)) return res.status(400).json({ error: "Unknown mark" });
+    const filledIds = async () => new Set((await db.prepare(
+      "SELECT clip_id FROM hub_review_marks WHERE care_recipient_id = ? AND inferred = TRUE AND clip_id IS NOT NULL"
+    ).all(req.params.id)).map((r) => r.clip_id));
+    const filledBefore = await filledIds();
     // Only once the new mark is known to be good does the old one go (a fill-in included).
     await db.prepare("DELETE FROM hub_review_marks WHERE clip_id = ?").run(clip.id);
     if (!clearing) {
-      await db.prepare("INSERT INTO hub_review_marks (id, care_recipient_id, clip_id, marked_by, verdict, counted, signals, inferred) VALUES (?, ?, ?, ?, ?, ?, ?, FALSE)")
-        .run(require("uuid").v4(), req.params.id, clip.id, req.user.id, verdict, !!clip.counted, clip.signals);
+      await db.prepare("INSERT INTO hub_review_marks (id, care_recipient_id, clip_id, marked_by, verdict, counted, signals, inferred, taken_at) VALUES (?, ?, ?, ?, ?, ?, ?, FALSE, ?)")
+        .run(require("uuid").v4(), req.params.id, clip.id, req.user.id, verdict, !!clip.counted, clip.signals, clip.taken_at);
     }
     // v1.171.0 — the minutes between "up" marks follow.
     let filled = 0;
     try { filled = await refillBetween(db, req.params.id, req.user.id); }
     catch (e) { captureException(e, { where: "hubCheck: fill between" }); }
-    res.json({ mark: clearing ? null : verdict, filled });
+    // v1.172.0 — Pete, 12/3: the record follows the marks at once, so the Nights list, the
+    // caregiver's check-in and the morning note stop saying she was up when she wasn't.
+    let corrected = 0, note = null;
+    try { ({ corrected, note } = await correctRecord(db, req.params.id, clip.id, filledBefore, await filledIds())); }
+    catch (e) { captureException(e, { where: "hubCheck: correct record" }); }
+    res.json({ mark: clearing ? null : verdict, filled, corrected, note });
   } catch (err) {
     captureException(err, { where: "hubCheck: mark" });
     res.status(500).json({ error: "Couldn't save that" });
