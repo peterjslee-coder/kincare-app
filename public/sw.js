@@ -1,6 +1,6 @@
 // InPlace Service Worker — v1.57.14
-const CACHE_NAME = 'inplace-build-9090c89b';
-const SW_VERSION = 'build-9090c89b';
+const CACHE_NAME = 'inplace-build-f7c9abe2';
+const SW_VERSION = 'build-f7c9abe2';
 const STATIC_ASSETS = [
   '/',
   '/css/styles.css',
@@ -313,6 +313,11 @@ self.addEventListener('notificationclick', (event) => {
     targetUrl = '/?page=messages';
   } else if (type === 'admin_setting_change') {
     targetUrl = '/?page=dashboard';
+  } else if (data.page === 'admin' && data.adminTab) {
+    // v1.174.2 — admin pushes that name a tab (Checkr → BG Checks), passkey first
+    targetUrl = `/?page=admin&adminTab=${encodeURIComponent(data.adminTab)}&unlock=1`;
+  } else if (type === 'checkr_blocked') {
+    targetUrl = '/?page=admin&adminTab=bgchecks&unlock=1';
   } else if (type === 'outreach_reply') {
     // v1.174.1 — passkey, then Admin → Outreach (app.js parks adminTab/unlock before stripping the URL)
     targetUrl = '/?page=admin&adminTab=outreach&unlock=1';

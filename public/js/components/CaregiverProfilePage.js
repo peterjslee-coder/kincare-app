@@ -86,16 +86,18 @@ const CaregiverProfilePage = window.CaregiverProfilePage = ({ caregiverId, onNav
 
       <div className="card" style={{ marginBottom: 12 }}>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-          {cg.photoUrl ? (
-            <img src={cg.photoUrl} alt={cg.name}
-              style={{ width: 72, height: 72, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
-          ) : (
-            <div style={{
-              width: 72, height: 72, borderRadius: '50%', background: 'var(--role-color)',
-              color: 'var(--text-on-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 24, fontWeight: 700, flexShrink: 0,
-            }}>{initials}</div>
-          )}
+          <VettedPhoto vetted={!!cg.isBackgroundChecked} size={72}>
+            {cg.photoUrl ? (
+              <img src={cg.photoUrl} alt={cg.name}
+                style={{ width: 72, height: 72, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
+            ) : (
+              <div style={{
+                width: 72, height: 72, borderRadius: '50%', background: 'var(--role-color)',
+                color: 'var(--text-on-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: 24, fontWeight: 700, flexShrink: 0,
+              }}>{initials}</div>
+            )}
+          </VettedPhoto>
           <div style={{ flex: 1, minWidth: 160 }}>
             <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-primary)' }}>{cg.name}</div>
             {where && (
@@ -104,12 +106,7 @@ const CaregiverProfilePage = window.CaregiverProfilePage = ({ caregiverId, onNav
               </div>
             )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-              {cg.isBackgroundChecked && (
-                <span style={{
-                  fontSize: 11.5, fontWeight: 700, padding: '3px 9px', borderRadius: 12,
-                  background: 'var(--color-success-bg)', color: 'var(--color-success)',
-                }}>{'✓'} Background checked</span>
-              )}
+              {cg.isBackgroundChecked && <VettedPill />}
               {/* An admin vouch is scoped to ONE family (v1.64.0), so this badge only appears
                   for the family it was granted to. Saying "vouched" to everyone would claim a
                   check that was never run. */}

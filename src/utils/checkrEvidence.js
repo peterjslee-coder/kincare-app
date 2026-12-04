@@ -146,7 +146,7 @@ async function notifyAdmins(db, { eventType, title, message, pushTitle, pushBody
     }
     const { sendPushToUser } = require("./push");
     for (const admin of admins) {
-      await sendPushToUser(db, admin.id, pushTitle, pushBody, { type: eventType, page: "admin" }).catch(() => {});
+      await sendPushToUser(db, admin.id, pushTitle, pushBody, { type: eventType, page: "admin", adminTab: "bgchecks" }).catch(() => {});
     }
   } catch (e) {
     console.error("[checkr-evidence] admin notify failed:", e.message);

@@ -2204,7 +2204,7 @@ const AdminPanel = window.AdminPanel = ({ currentUser }) => {
             <div style={{ fontSize: 44, marginBottom: 12 }}>🔐</div>
             <div style={{ fontSize: 19, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>Unlock Admin</div>
             <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 20, lineHeight: 1.5 }}>
-              Use your passkey to open {activeTab === 'outreach' ? 'Outreach' : 'Admin'}.
+              Use your passkey to open {({ outreach: 'Outreach', bgchecks: 'BG Checks' })[activeTab] || 'Admin'}.
             </div>
             {unlockError && (
               <div style={{ fontSize: 13, color: 'var(--color-error)', marginBottom: 14, padding: '8px 12px', background: 'var(--color-error-bg)', borderRadius: 8 }}>

@@ -27,6 +27,20 @@ const wnPill = (bg, fg) => ({ padding: '4px 10px', borderRadius: 8, background: 
 const WN_PREVIEWS = {
   // v1.173.0 — each visit's pay and where it is (made-up names and amounts)
   // v1.174.0 — the bank pays, the card holds (made-up visit and accounts)
+  // v1.174.2 — the blue Vetted check (made-up caregiver)
+  vettedCheck: () => (
+    <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 12.5, display: 'flex', gap: 12, alignItems: 'center' }}>
+      {typeof VettedPhoto !== 'undefined' ? (
+        <VettedPhoto vetted size={52}>
+          <span aria-hidden="true" style={{ width: 52, height: 52, borderRadius: 26, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--role-color)', color: 'var(--text-on-primary)', fontWeight: 700, fontSize: 18 }}>JD</span>
+        </VettedPhoto>
+      ) : null}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <b style={{ color: 'var(--text-primary)', fontSize: 14 }}>Jane Doe</b>
+        {typeof VettedPill !== 'undefined' ? <VettedPill small /> : null}
+      </div>
+    </div>
+  ),
   bankPaysVisits: () => (
     <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 12.5 }}>
       <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 8 }}>Jane with Mom {'\u00b7'} 8 hours</div>

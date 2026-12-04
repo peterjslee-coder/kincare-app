@@ -72,3 +72,39 @@ test("a native tap before the router exists is parked, not dropped", () => {
   expect(utils).toMatch(/window\.__pendingPushTap = data \|\| \{\}/);
   expect(appSrc).toMatch(/window\.__pendingPushTap = null;\s*window\.__handlePushNavigate\(parked\)/);
 });
+
+// v1.174.2 — Pete, 12/4: a "background check … Tina Houston" push "just opens the app. take me
+// to admin/bg checks."
+describe("background-check pushes land on Admin → BG Checks", () => {
+  const checkr = read("src/routes/checkr.js");
+  const evidence = read("src/utils/checkrEvidence.js");
+
+  test("every admin-facing Checkr push carries the tab", () => {
+    expect(checkr).not.toMatch(/sendPushToUser\(db, admin\.id, title, msg\.substring\(0, 100\)\)/);
+    expect(checkr).toMatch(/ADMIN_BG_PUSH = \{ type: "checkr_update", page: "admin", adminTab: "bgchecks" \}/);
+    expect(evidence).toMatch(/page: "admin", adminTab: "bgchecks"/);
+  });
+
+  test.each([
+    { type: "checkr_update", page: "admin", adminTab: "bgchecks" },
+    { type: "bg_check_requested", page: "admin", adminTab: "bgchecks" },
+    { type: "checkr_blocked" }, // an older payload with no tab
+  ])("warm tap %o → passkey, then BG Checks", (d) => {
+    const r = loadRouter();
+    r.nav(d);
+    expect(r.pages[0]).toBe("admin");
+    expect(r.win.__pendingAdminTab).toBe("bgchecks");
+    expect(r.win.__pendingAdminUnlock).toBe(true);
+  });
+
+  test("cold web-push tap", async () => {
+    expect(await swClick({ type: "checkr_update", page: "admin", adminTab: "bgchecks" })).toBe("/?page=admin&adminTab=bgchecks&unlock=1");
+  });
+
+  test("the caregiver's own background-check pushes still go to their Account, not Admin", () => {
+    const r = loadRouter();
+    r.nav({ type: "bg_check_approved", page: "account", tab: "payments" });
+    expect(r.pages[0]).toBe("account");
+    expect(r.win.__pendingAdminUnlock).toBeUndefined();
+  });
+});

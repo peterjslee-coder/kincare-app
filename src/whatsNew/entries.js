@@ -31,6 +31,21 @@ const WINDOW_DAYS = 45;
 
 const ENTRIES = [
   {
+    id: "vetted-check",
+    version: "1.174.2",
+    date: "2026-12-04",
+    audience: ["family", "caregiver"],
+    title: "The blue check means vetted",
+    body: "A caregiver whose background check has passed now has a blue check on their photo and a \"Vetted\" badge on their profile. It's only there when the check itself is done and passed.",
+    howTo: [
+      "Look for the blue check on a caregiver's photo when you request care",
+      "Tap a caregiver's name to see the \"Vetted \u00b7 background checked\" badge",
+      "Caregivers: your own profile shows it once your background check passes",
+    ],
+    examples: ["Has Tina's background check gone through?", "Which caregivers are fully checked?"],
+    preview: "vettedCheck",
+  },
+  {
     id: "bank-pays-visits",
     version: "1.174.0",
     date: "2026-12-04",

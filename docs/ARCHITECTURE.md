@@ -377,8 +377,8 @@ State travels through `window`, not props. This table is the registry.
 | `window.__openRequestCareModal` | app.js, AttentionCard.js, CareToolsSheet.js | 23 |
 | `window.__openTaskCreate` | — | 1 |
 | `window.__originalSearch` | app.js | 4 |
-| `window.__pendingAdminTab` | app.js, AdminPanel.js | 9 |
-| `window.__pendingAdminUnlock` | app.js, AdminPanel.js | 6 |
+| `window.__pendingAdminTab` | app.js, AdminPanel.js | 11 |
+| `window.__pendingAdminUnlock` | app.js, AdminPanel.js | 8 |
 | `window.__pendingCall` | app.js, Messages.js, RecipientPhone.js | 25 |
 | `window.__pendingConversation` | app.js, CheckinOverdueSheet.js, QuickAdd.js | 8 |
 | `window.__pendingFocus` | app.js, AttentionCard.js, CancelFeeSheet.js | 59 |

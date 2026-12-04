@@ -399,6 +399,7 @@ const RequestCareModal = window.RequestCareModal = ({ onClose }) => {
           visitCount: Number(cg.visit_count) || 0,
           distance: cg.distance ? `${cg.distance} mi` : null,
           rating: Number(cg.rating_avg) || 0, reviewCount: Number(cg.rating_count) || 0,
+          vetted: !!cg.is_background_checked, // v1.174.2 — the blue check on the photo
           // v1.151.0 — what the ranked list reads
           recentVisits: Number(cg.recent_visits) || 0,
           lastCompleted: cg.last_completed_visit || null,
@@ -1077,10 +1078,12 @@ const RequestCareModal = window.RequestCareModal = ({ onClose }) => {
                           cursor: booked ? 'not-allowed' : 'pointer', opacity: booked ? 0.65 : 1,
                           background: picked ? 'var(--color-success-bg)' : 'var(--bg-card)',
                           border: picked ? '2px solid var(--role-color)' : '1px solid var(--border-color)' }}>
+                        <VettedPhoto vetted={cg.vetted} size={40}>
                         {cg.photo
                           ? <img src={cg.photo} alt="" style={{ width: 40, height: 40, borderRadius: 20, objectFit: 'cover', flexShrink: 0 }} />
                           : <span aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 20, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
                               background: 'var(--bg-primary)', color: 'var(--role-text)', fontWeight: 700, fontSize: 14, border: '1px solid var(--border-light)' }}>{initials(cg.name)}</span>}
+                        </VettedPhoto>
                         <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                           <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
                             {cg.name}

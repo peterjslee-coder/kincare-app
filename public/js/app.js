@@ -935,6 +935,20 @@ const App = () => {
         target = 'messages';
       } else if (t === 'admin_setting_change') {
         target = 'dashboard';
+      } else if (d.page === 'admin' && d.adminTab) {
+        // v1.174.2 — any admin push that names its tab (the Checkr pushes say "bgchecks"): the
+        // same passkey sheet as an outreach reply, then that tab. Caregiver-side background-check
+        // pushes (bg_check_approved, …) say page:"account" and never reach this branch.
+        window.__pendingAdminTab = d.adminTab;
+        window.__pendingAdminUnlock = true;
+        setTimeout(() => window.dispatchEvent(new Event('inplace:admin-unlock')), 0);
+        target = 'admin';
+      } else if (t === 'checkr_blocked') {
+        // Sent before v1.174.2 without an adminTab; same destination.
+        window.__pendingAdminTab = 'bgchecks';
+        window.__pendingAdminUnlock = true;
+        setTimeout(() => window.dispatchEvent(new Event('inplace:admin-unlock')), 0);
+        target = 'admin';
       } else if (t === 'outreach_reply') {
         // v1.174.1 — Pete, 12/4: tapping an outreach reply "opens the app" and nothing else —
         // no branch, no `page`, so target stayed null. Now: passkey, then Admin → Outreach.
