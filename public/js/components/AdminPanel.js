@@ -240,9 +240,68 @@ const AdminIntegrity = () => {
 const AdminPanel = window.AdminPanel = ({ currentUser }) => {
   const { showToast } = useToast();
   // v1.113.0 — ?adminTab=outreach opens a tab directly (the outreach-reply push links here).
+  // v1.174.1 — that never worked from a tap: app.js strips the query string with replaceState
+  // before this lazy panel mounts, so the param was always gone. The router now parks the tab in
+  // window.__pendingAdminTab (cold URL, web push and native push alike); the param stays as a
+  // fallback for a hand-typed link.
   const [activeTab, setActiveTab] = useState(() => {
+    if (window.__pendingAdminTab) return window.__pendingAdminTab;
     try { return new URLSearchParams(window.location.search).get('adminTab') || 'overview'; } catch { return 'overview'; }
   });
+
+  // ─── v1.174.1 — passkey before Admin opens from a push ───
+  // Pete, 12/4: "When I click on the push notification for an outreach reply, it opens the app.
+  // I would prefer that it opens the app, asks for my passkey, and takes me to admin, and then
+  // opens outreach." The router (app.js __handlePushNavigate / the cold-start URL) raises
+  // __pendingAdminUnlock; until a passkey passes, an opaque sheet covers the whole panel.
+  // The proof is the existing /ip-verify pair, which is a real server-side WebAuthn check (and
+  // refreshes this network's 90-day trust as a side effect, which is what a passkey there means).
+  const [adminLocked, setAdminLocked] = useState(() => !!window.__pendingAdminUnlock);
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const [unlockError, setUnlockError] = useState(null);
+  const autoUnlockTried = useRef(false);
+  useEffect(() => {
+    // Consume the one-shot flags after mount (not inside the initializers, so a double render
+    // cannot eat them before the state that needs them is set).
+    window.__pendingAdminTab = null;
+    window.__pendingAdminUnlock = false;
+    // Warm case: Admin is already open when the tap lands — no remount, so the router announces it.
+    const onUnlockRequest = () => {
+      if (window.__pendingAdminTab) setActiveTab(window.__pendingAdminTab);
+      if (window.__pendingAdminUnlock) { autoUnlockTried.current = false; setUnlockError(null); setAdminLocked(true); }
+      window.__pendingAdminTab = null;
+      window.__pendingAdminUnlock = false;
+    };
+    window.addEventListener('inplace:admin-unlock', onUnlockRequest);
+    return () => window.removeEventListener('inplace:admin-unlock', onUnlockRequest);
+  }, []);
+  const unlockWithPasskey = async ({ quiet = false } = {}) => {
+    setUnlockBusy(true);
+    if (!quiet) setUnlockError(null);
+    try {
+      const cRes = await apiFetch('/api/admin/ip-verify/challenge', { method: 'POST' });
+      if (!cRes?.ok) { const e = await cRes?.json().catch(() => ({})); throw new Error(e?.error || 'Could not start the passkey check'); }
+      const options = await cRes.json();
+      if (options.autoTrusted) { setAdminLocked(false); return; } // no passkey on file — the server's own fallback
+      if (!window.SimpleWebAuthnBrowser?.startAuthentication) throw new Error("Passkeys aren't available here. Add one under Account → Security.");
+      const authResp = await window.SimpleWebAuthnBrowser.startAuthentication({ optionsJSON: options });
+      const vRes = await apiFetch('/api/admin/ip-verify/verify', { method: 'POST', body: JSON.stringify(authResp) });
+      if (!vRes?.ok) { const e = await vRes?.json().catch(() => ({})); throw new Error(e?.error || 'Passkey check failed'); }
+      setAdminLocked(false);
+    } catch (err) {
+      // The automatic first try can be refused simply because the phone wants a tap first
+      // (WebKit asks for a user gesture before a passkey prompt). That is not an error worth
+      // showing — the button is right there.
+      if (!quiet) setUnlockError(err?.name === 'NotAllowedError' ? 'Passkey check was cancelled. Try again.' : (err?.message || 'Passkey check failed'));
+    } finally {
+      setUnlockBusy(false);
+    }
+  };
+  useEffect(() => {
+    if (!adminLocked || autoUnlockTried.current) return;
+    autoUnlockTried.current = true;
+    unlockWithPasskey({ quiet: true });
+  }, [adminLocked]);
   const [outreachUnread, setOutreachUnread] = useState(0);
   useEffect(() => {
     // The badge only; the tab itself loads everything. Quiet on failure — a missing badge is not an error.
@@ -2136,6 +2195,38 @@ const AdminPanel = window.AdminPanel = ({ currentUser }) => {
           onCancel={() => setVouchPicker(null)}
           onSubmit={submitVouch}
         />
+      )}
+
+      {/* ═══ v1.174.1 — passkey sheet: covers ALL of Admin until it passes ═══ */}
+      {adminLocked && (
+        <div style={{ position: 'fixed', inset: 0, background: 'var(--bg-primary, #fff)', zIndex: 10001, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <div style={{ maxWidth: 380, width: '100%', textAlign: 'center' }}>
+            <div style={{ fontSize: 44, marginBottom: 12 }}>🔐</div>
+            <div style={{ fontSize: 19, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>Unlock Admin</div>
+            <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 20, lineHeight: 1.5 }}>
+              Use your passkey to open {activeTab === 'outreach' ? 'Outreach' : 'Admin'}.
+            </div>
+            {unlockError && (
+              <div style={{ fontSize: 13, color: 'var(--color-error)', marginBottom: 14, padding: '8px 12px', background: 'var(--color-error-bg)', borderRadius: 8 }}>
+                {unlockError}
+              </div>
+            )}
+            <button
+              onClick={() => unlockWithPasskey()}
+              disabled={unlockBusy}
+              style={{ width: '100%', padding: '14px 20px', borderRadius: 10, border: 'none', background: 'var(--primary)', color: '#fff', fontWeight: 700, fontSize: 16, cursor: unlockBusy ? 'wait' : 'pointer', opacity: unlockBusy ? 0.7 : 1 }}
+            >
+              {unlockBusy ? 'Checking…' : '🔑  Unlock with passkey'}
+            </button>
+            <button
+              onClick={() => { setAdminLocked(false); window.__navigateTo?.('dashboard'); }}
+              disabled={unlockBusy}
+              style={{ marginTop: 10, width: '100%', padding: '10px 20px', borderRadius: 10, border: 'none', background: 'transparent', color: 'var(--text-secondary)', fontSize: 14, cursor: 'pointer' }}
+            >
+              Not now
+            </button>
+          </div>
+        </div>
       )}
 
       {/* ═══ IP Verification Modal ═══ */}

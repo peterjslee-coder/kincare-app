@@ -1,6 +1,6 @@
 // InPlace Service Worker — v1.57.14
-const CACHE_NAME = 'inplace-build-4fb9cc74';
-const SW_VERSION = 'build-4fb9cc74';
+const CACHE_NAME = 'inplace-build-9090c89b';
+const SW_VERSION = 'build-9090c89b';
 const STATIC_ASSETS = [
   '/',
   '/css/styles.css',
@@ -313,6 +313,9 @@ self.addEventListener('notificationclick', (event) => {
     targetUrl = '/?page=messages';
   } else if (type === 'admin_setting_change') {
     targetUrl = '/?page=dashboard';
+  } else if (type === 'outreach_reply') {
+    // v1.174.1 — passkey, then Admin → Outreach (app.js parks adminTab/unlock before stripping the URL)
+    targetUrl = '/?page=admin&adminTab=outreach&unlock=1';
   } else if (!data.page && data.sessionId) {
     // v1.109.9 — any session-bearing push with no page of its own opens that visit, the same
     // fallback __handlePushNavigate now takes when a window is already open.
