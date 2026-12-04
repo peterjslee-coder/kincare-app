@@ -455,6 +455,24 @@ router.get("/users/:id/family-comp", async (req, res) => {
   }
 });
 
+// ─── v1.173.0 — GET /api/admin/users/:id/pay-trail ───
+// Every visit a caregiver worked, and where its money is right now: charged, in her Stripe
+// balance, on the way to her bank, or in her bank (and on what date). Asked of Stripe live,
+// read-only. See src/utils/caregiverPayTrail.js for why this is a pull, not a webhook.
+router.get("/users/:id/pay-trail", async (req, res) => {
+  try {
+    const db = await getDb();
+    const { getStripe } = require("../accountability");
+    const { payTrailForUser } = require("../../utils/caregiverPayTrail");
+    const out = await payTrailForUser(db, () => getStripe(), req.params.id, { audience: "admin" });
+    if (!out) return res.status(404).json({ error: "User not found" });
+    res.json(out);
+  } catch (err) {
+    captureException(err, { where: "GET /api/admin/users/:id/pay-trail" });
+    res.status(502).json({ error: "Couldn't reach Stripe for this caregiver" });
+  }
+});
+
 for (const [suffix, col, byCol, action] of [
   ["comp", "comped_at", "comped_by", "family_comp"],
   ["fast-track-ids", "ids_fast_tracked_at", "ids_fast_tracked_by", "ids_fast_tracked"],

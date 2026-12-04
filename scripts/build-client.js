@@ -109,6 +109,7 @@ const scripts = [
   "js/components/VisitDetailModal.js",
   "js/components/TwoFactorSetup.js",
   "js/components/CheckrEmailStart.js", // v1.131.0 — the background check by email; MyAccount and CaretakerHub use it
+  "js/components/PayTrail.js", // v1.173.0 — where each visit's money is; MyAccount (caregiver) and AdminPanel (People drawer) draw it
   "js/components/MyAccount.js",
   "js/components/Reimbursements.js",
   "js/components/MoneyView.js",

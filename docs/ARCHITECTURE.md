@@ -7,7 +7,7 @@ build red.
 
 Hand-written sections (§3 "Where is…") are preserved across regeneration; edit those freely.
 
-Structure at last generation: 692 HTTP routes across 72 mounts ·
+Structure at last generation: 694 HTTP routes across 72 mounts ·
 132 `CREATE TABLE` statements · 17 background jobs · 47 socket events
 (18 with no client listener) · 77 push event types · 67 `window.__*` globals.
 
@@ -40,7 +40,7 @@ JSX is *not* compiled in the browser; Babel-standalone is not loaded. Editing an
 |---|---|---:|---|
 | `/api/accountability` | `src/routes/accountability.js` | 12 |  |
 | `/api/activity` | `src/routes/activity.js` | 4 |  |
-| `/api/admin` | `src/routes/admin/` | 105 |  |
+| `/api/admin` | `src/routes/admin/` | 106 |  |
 | `/api/admin/financials` | `src/routes/financials.js` | 14 |  |
 | `/api/admin/hub-check` | `src/routes/hubCheck.js` | 8 |  |
 | `/api/admin/outreach` | `src/routes/outreach.js` | 0 |  |
@@ -91,7 +91,7 @@ JSX is *not* compiled in the browser; Babel-standalone is not loaded. Editing an
 | `/api/onboarding-events` | `src/routes/onboardingEvents.js` | 2 |  |
 | `/api/passkeys` | `src/routes/passkeys.js` | 7 |  |
 | `/api/password-reset` | `src/routes/passwordReset.js` | 2 |  |
-| `/api/payments` | `src/routes/payments.js` | 20 |  |
+| `/api/payments` | `src/routes/payments.js` | 21 |  |
 | `/api/photos` | `src/routes/photos.js` | 7 |  |
 | `/api/platform-invites` | `src/routes/platformInvites.js` | 6 |  |
 | `/api/pricing` | `src/routes/pricing.js` | 1 |  |
