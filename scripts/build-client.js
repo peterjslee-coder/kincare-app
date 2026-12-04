@@ -61,6 +61,7 @@ const scripts = [
   "js/components/FamilyVisitLog.js",
   "js/careTaskSync.js",
   "js/components/AttentionCard.js",
+  "js/components/VisitPay.js", // v1.174.0 — how visits are paid; CareRecipients + FamilyPayments use it
   "js/components/LovedOneGuide.js", // v1.121.0 — Betty's page sections + the guide bar; CareProfile uses it
   "js/components/QuietSummary.js", // v1.119.1 — the held list inside a "While you were away" Activity row; Dashboard and CaretakerHub use it
   "js/components/CancelFeeSheet.js", // v1.109.9 — mounted once in app.js; push taps and Needs-you open it

@@ -31,6 +31,22 @@ const WINDOW_DAYS = 45;
 
 const ENTRIES = [
   {
+    id: "bank-pays-visits",
+    version: "1.174.0",
+    date: "2026-12-04",
+    audience: ["family"],
+    title: "Your bank now pays for visits",
+    body: "Once your bank account is linked, each visit is paid from it after the visit ends, with no card fee. Your card still holds each visit the day before as a backup, and that hold is released when the bank payment clears.",
+    howTo: [
+      "Open Account, then Payments",
+      "Connect your bank under \"How your visits are paid\"",
+      "Keep a card on file for the day-before hold",
+    ],
+    examples: ["Why is there a hold on my card?", "How do I stop paying the card fee?"],
+    preview: "bankPaysVisits",
+    action: { label: "Show me", page: "account" },
+  },
+  {
     id: "pay-trail-caregiver",
     version: "1.173.0",
     date: "2026-12-04",

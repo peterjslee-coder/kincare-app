@@ -89,7 +89,9 @@ describe("one resolver, so the money paths cannot disagree again", () => {
     expect(code("src/routes/sessions.js")).toMatch(/await resolvePaymentMethod\(stripe, payerCustomerId\)/);
     expect(code("src/routes/accountability.js")).toMatch(/await resolveHoldMethod\(stripe, payerCustomerId\)/);
     const pay = code("src/routes/payments.js");
-    expect(pay).toMatch(/const chosenPM = await resolvePaymentMethod\(stripe, customerId\)/);
+    // v1.174.0 — bank-first resolver unless the payer chose card or this visit's bank bounced
+    expect(pay).toMatch(/: await resolvePaymentMethod\(stripe, customerId\);/);
+    expect(pay).toMatch(/\? await resolveHoldMethod\(stripe, customerId\)/);
     expect(pay).toMatch(/const pmBrand = chosenPM\.brand/);
     // and nobody hand-rolls the list any more
     expect(pay).not.toMatch(/type: "us_bank_account", limit: 1 \}\);\s*\n\s*if \(!paymentMethods/);

@@ -7,9 +7,9 @@ build red.
 
 Hand-written sections (§3 "Where is…") are preserved across regeneration; edit those freely.
 
-Structure at last generation: 694 HTTP routes across 72 mounts ·
+Structure at last generation: 695 HTTP routes across 72 mounts ·
 132 `CREATE TABLE` statements · 17 background jobs · 47 socket events
-(18 with no client listener) · 77 push event types · 67 `window.__*` globals.
+(18 with no client listener) · 78 push event types · 67 `window.__*` globals.
 
 ---
 
@@ -91,7 +91,7 @@ JSX is *not* compiled in the browser; Babel-standalone is not loaded. Editing an
 | `/api/onboarding-events` | `src/routes/onboardingEvents.js` | 2 |  |
 | `/api/passkeys` | `src/routes/passkeys.js` | 7 |  |
 | `/api/password-reset` | `src/routes/passwordReset.js` | 2 |  |
-| `/api/payments` | `src/routes/payments.js` | 21 |  |
+| `/api/payments` | `src/routes/payments.js` | 22 |  |
 | `/api/photos` | `src/routes/photos.js` | 7 |  |
 | `/api/platform-invites` | `src/routes/platformInvites.js` | 6 |  |
 | `/api/pricing` | `src/routes/pricing.js` | 1 |  |
@@ -326,15 +326,15 @@ Opt-out key is `notification_prefs["push_" + eventType]`. Capability gating live
 
 `overdue_check_out_family` · `payment_authorization_failed` · `payment_hold` · `payment_method_needed`
 
-`phone_verified` · `proposal_accepted` · `proposal_declined` · `request_declined`
+`payment_needed` · `phone_verified` · `proposal_accepted` · `proposal_declined`
 
-`review` · `safety_flag` · `session_cancelled` · `session_complete`
+`request_declined` · `review` · `safety_flag` · `session_cancelled`
 
-`session_in_progress` · `team_join` · `time_change` · `time_proposal`
+`session_complete` · `session_in_progress` · `team_join` · `time_change`
 
-`unblocked` · `upload_authority_confirmed` · `uploaded` · `visit_handoff`
+`time_proposal` · `unblocked` · `upload_authority_confirmed` · `uploaded`
 
-`waitlist_signup`
+`visit_handoff` · `waitlist_signup`
 
 ---
 

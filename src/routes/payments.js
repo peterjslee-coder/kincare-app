@@ -3,6 +3,8 @@ const { v4: uuid } = require("uuid");
 const { getDb } = require("../models/database");
 const { authenticate, requireRole } = require("../middleware/auth");
 const { captureException } = require("../utils/sentry");
+const { visitCardFeeCents } = require("../utils/pricing"); // v1.174.0
+const { blockWhileImpersonating } = require("../middleware/noImpersonation"); // v1.174.0
 
 // ─── v1.105.56 — the URL we hand Stripe has to be one that answers ───
 //
@@ -27,7 +29,7 @@ const { captureException } = require("../utils/sentry");
 const { appUrl } = require("../utils/env");
 const PLATFORM_URL = `${appUrl}/business`;
 const { calculateSessionCost, isShortNotice, SURCHARGE_CAREGIVER_SHARE, SURCHARGE_PLATFORM_SHARE } = require("../utils/rateCalculator");
-const { resolvePaymentMethod, describePaymentMethod } = require("../utils/paymentMethod");
+const { resolvePaymentMethod, resolveHoldMethod, isCreditCard, describePaymentMethod } = require("../utils/paymentMethod");
 
 const router = express.Router();
 
@@ -364,6 +366,11 @@ router.post("/webhook", express.raw({ type: "application/json" }), async (req, r
 
       case "payment_intent.payment_failed": {
         const intent = event.data.object;
+        // v1.174.0 — a visit paid from the bank bounced: settle it on the card hold instead.
+        if (intent.metadata?.type === "session_bank_payment") {
+          try { await require("./accountability").onBankVisitPayment(intent, "failed"); }
+          catch (e) { captureException(e, { where: "payments: bank visit payment failed", intentId: intent.id }); }
+        }
         await db.prepare(
           "UPDATE payments SET status = 'failed' WHERE stripe_payment_intent = ?"
         ).run(intent.id);
@@ -409,6 +416,11 @@ router.post("/webhook", express.raw({ type: "application/json" }), async (req, r
 
       case "payment_intent.succeeded": {
         const intent = event.data.object;
+        // v1.174.0 — a visit paid from the bank cleared: release the card hold.
+        if (intent.metadata?.type === "session_bank_payment") {
+          try { await require("./accountability").onBankVisitPayment(intent, "succeeded"); }
+          catch (e) { captureException(e, { where: "payments: bank visit payment cleared", intentId: intent.id }); }
+        }
 
         // v1.98.0 — ACH reimbursement settled successfully
         if (intent.metadata?.inplace_reimbursement_id) {
@@ -575,14 +587,47 @@ router.post("/family/setup", requireRole("family"), requirePaymentsEnabled, asyn
   }
 });
 
+// ─── v1.174.0 — how this payer's visits are paid ───
+//
+// Pete, 12/3: the bank is the default "as soon as there's a bank account linked ... without
+// permission unless specifically authorized by that person"; a card is required for the
+// day-before hold; and until there is a bank, a CREDIT card pays the card fee on each visit.
+function visitPaySummary(methods, preference) {
+  const bank = methods.find((m) => m.type === "bank") || null;
+  const card = methods.find((m) => m.type === "card") || methods.find((m) => m.type === "link") || null;
+  const paysWith = bank && preference !== "card" ? "bank" : (card ? "card" : null);
+  return {
+    paysWith,                          // "bank" | "card" | null
+    preference: preference === "card" ? "card" : "default",
+    hasBank: !!bank, hasCard: !!card,
+    bank: bank ? { brand: bank.brand, last4: bank.last4 } : null,
+    card: card ? { brand: card.brand, last4: card.last4, funding: card.funding || null } : null,
+    // The card fee applies when visits are paid by a credit card.
+    cardFeeApplies: paysWith === "card" && !!card && card.funding === "credit",
+    cardFeePercent: 2.9, cardFeeFixedCents: 30,
+  };
+}
+
+// ─── PUT /api/payments/family/visit-pay-preference ───
+// Only the payer themself can move their visits off the bank (body: { preference: "card" }),
+// or back to the default (body: { preference: "bank" }). Never set for them.
+router.put("/family/visit-pay-preference", requireRole("family"), blockWhileImpersonating("change how this person's visits are paid"), async (req, res) => {
+  const pref = req.body && req.body.preference;
+  if (pref !== "card" && pref !== "bank") return res.status(400).json({ error: "preference must be 'bank' or 'card'" });
+  const db = await getDb();
+  await db.prepare("UPDATE users SET visit_pay_preference = ?, visit_pay_preference_set_at = NOW() WHERE id = ?")
+    .run(pref === "card" ? "card" : null, req.user.id);
+  return res.json({ ok: true, preference: pref === "card" ? "card" : "default" });
+});
+
 // ─── GET /api/payments/family/status ───
 // Check if a family user has a saved payment method
 router.get("/family/status", requireRole("family"), async (req, res) => {
   const db = await getDb();
-  const user = await db.prepare("SELECT stripe_customer_id FROM users WHERE id = ?").get(req.user.id);
+  const user = await db.prepare("SELECT stripe_customer_id, visit_pay_preference FROM users WHERE id = ?").get(req.user.id);
 
   if (!user?.stripe_customer_id) {
-    return res.json({ status: "not_setup", hasPaymentMethod: false, methods: [] });
+    return res.json({ status: "not_setup", hasPaymentMethod: false, methods: [], visitPay: visitPaySummary([], null) });
   }
 
   try {
@@ -603,6 +648,7 @@ router.get("/family/status", requireRole("family"), async (req, res) => {
         last4: pm.card.last4,
         expMonth: pm.card.exp_month,
         expYear: pm.card.exp_year,
+        funding: pm.card.funding || null, // v1.174.0 — credit cards carry the card fee
       });
     }
 
@@ -661,6 +707,7 @@ router.get("/family/status", requireRole("family"), async (req, res) => {
       hasPaymentMethod: methods.length > 0,
       card: first,
       methods,
+      visitPay: visitPaySummary(methods, user.visit_pay_preference), // v1.174.0
     });
   } catch (err) {
     console.error("Family payment status error:", err);
@@ -1768,7 +1815,9 @@ async function processOverduePayments(pushFn) {
         fu.stripe_customer_id AS family_stripe_customer_id,
         fu.first_name AS family_first_name,
         ct.billing_user_id,
-        bu.stripe_customer_id AS billing_stripe_customer_id
+        bu.stripe_customer_id AS billing_stripe_customer_id,
+        cs.bank_payment_status, fu.visit_pay_preference AS family_pay_preference,
+        bu.visit_pay_preference AS billing_pay_preference
       FROM care_sessions cs
       LEFT JOIN caregiver_profiles cp ON cs.caregiver_id = cp.id
       LEFT JOIN users u ON cp.user_id = u.id
@@ -1844,7 +1893,12 @@ async function processOverduePayments(pushFn) {
         // v1.106.11 — one resolver for every money path (see utils/paymentMethod.js). Prefers
         // ACH (0.8% capped at $5) over card (2.9% + 30¢), and now also finds Link, which this
         // copy missed even though the booking gate accepted it.
-        const chosenPM = await resolvePaymentMethod(stripe, customerId);
+        // v1.174.0 — the bank by default; a card only when the payer chose card themself, or
+        // this visit's bank payment already bounced.
+        const payerPref = s.billing_user_id ? s.billing_pay_preference : s.family_pay_preference;
+        const chosenPM = (payerPref === "card" || s.bank_payment_status === "failed")
+          ? await resolveHoldMethod(stripe, customerId)
+          : await resolvePaymentMethod(stripe, customerId);
         if (!chosenPM) {
           console.warn(`[auto-pay] Session ${s.id}: customer ${customerId} has no saved payment methods — skipping`);
           const notifyUserId2 = s.billing_user_id || s.family_user_id;
@@ -1871,9 +1925,11 @@ async function processOverduePayments(pushFn) {
         const feePercent = await getPlatformFeePercent(db, { session: s }); // v1.111.0 — per family
         const platformFeeCents = Math.round((caregiverPayCents + tipCents) * feePercent / 100);
 
-        // Family pays caregiver + platform fee. Stripe's cut comes out of InPlace's 20%.
-        const totalCents = caregiverTotalCents + platformFeeCents;
-        const applicationFeeCents = platformFeeCents;
+        // Family pays caregiver + platform fee. v1.174.0 — and, on a CREDIT card, the card fee
+        // (Pete, 12/3); from a bank or a debit card, Stripe's cut comes out of InPlace's fee.
+        const autoCardFeeCents = isCreditCard(chosenPM.raw) ? visitCardFeeCents(caregiverTotalCents + platformFeeCents) : 0;
+        const totalCents = caregiverTotalCents + platformFeeCents + autoCardFeeCents;
+        const applicationFeeCents = platformFeeCents + autoCardFeeCents;
 
         if (totalCents < 50) continue; // Stripe minimum is $0.50
 
@@ -1975,9 +2031,11 @@ async function processOverduePayments(pushFn) {
             familyUserId: s.billing_user_id || s.family_user_id, caregiverId: s.caregiver_id,
             kind: "autopay",
             familyCents: totalCents, caregiverCents: caregiverTotalCents, platformCents: platformFeeCents,
+            cardFeeCents: autoCardFeeCents, // v1.174.0
             stripePaymentIntent: intent.id,
             breakdown: {
               baseCents: caregiverPayCents, tipCents, platformFeeCents, feePercent,
+              ...(autoCardFeeCents ? { cardFeeCents: autoCardFeeCents } : {}),
               caregiverCents: caregiverTotalCents, familyTotalCents: totalCents,
               settledAt: "auto-pay", hours: parseFloat(s.duration_hours) || null,
               hourlyCents: s.duration_hours ? Math.round(caregiverPayCents / parseFloat(s.duration_hours)) : null,
