@@ -1,6 +1,6 @@
 // InPlace Service Worker — v1.57.14
-const CACHE_NAME = 'inplace-build-42ee38e8';
-const SW_VERSION = 'build-42ee38e8';
+const CACHE_NAME = 'inplace-build-054b2894';
+const SW_VERSION = 'build-054b2894';
 const STATIC_ASSETS = [
   '/',
   '/css/styles.css',

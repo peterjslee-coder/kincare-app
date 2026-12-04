@@ -414,7 +414,18 @@ async function _sendNativePush(subscriptionObj, notificationPayload) {
         collapseKey: parsed.tag || undefined, // collapse queued messages with same key
       },
     };
-    await admin.messaging().send(message);
+    // v1.175.1 — firebase-admin's send() has no deadline of its own. Tina's hand-off (12/4)
+    // saved, but her Send spun on "Sending…" because the route was still waiting to notify
+    // Faith. Same 10 s APNs already has; a timeout is not retried (see _sendWithRetry).
+    let fcmTimer;
+    try {
+      await Promise.race([
+        admin.messaging().send(message),
+        new Promise((_, reject) => {
+          fcmTimer = setTimeout(() => { const e = new Error("FCM timeout"); e.code = "push_timeout"; reject(e); }, FCM_TIMEOUT_MS);
+        }),
+      ]);
+    } finally { clearTimeout(fcmTimer); }
     return true;
   } catch (err) {
     // Permanent token failures → mark for cleanup
@@ -429,6 +440,8 @@ async function _sendNativePush(subscriptionObj, notificationPayload) {
 }
 
 // Retry helper: exponential backoff with jitter (max 3 attempts)
+const FCM_TIMEOUT_MS = 10000;
+
 async function _sendWithRetry(fn, maxRetries = 2) {
   let lastErr;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -439,6 +452,9 @@ async function _sendWithRetry(fn, maxRetries = 2) {
       const code = err.statusCode || err.code;
       // Don't retry permanent failures
       if (code === 403 || code === 404 || code === 410 || code === 401) throw err;
+      // v1.175.1 — nor a timeout: a push service that hung once hangs again, and three hung
+      // tries (+ backoff) outlast the app's 25 s request deadline for whoever is waiting.
+      if (code === "push_timeout") throw err;
       // Don't retry last attempt
       if (attempt < maxRetries) {
         const delay = Math.min(1000 * Math.pow(2, attempt), 4000) + Math.random() * 500;

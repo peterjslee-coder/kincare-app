@@ -184,3 +184,21 @@ describe("speak the hand-off note", () => {
     expect(r.body.error).toMatch(/Nothing was said/);
   });
 });
+
+// v1.175.1 — Tina, 12/4: her note SAVED and Faith read it, but her phone sat on "Sending…"
+// because the route awaited the push to Faith before answering. The answer must not wait on
+// the push — here, a push that never finishes.
+test("Send answers at once even when the push to the next caregiver hangs", async () => {
+  const push = require("../../src/routes/push");
+  const spy = jest.spyOn(push, "sendPushToUser").mockImplementation(() => new Promise(() => {}));
+  try {
+    const out = await session("tina", "09:00", 8, "in_progress");
+    await session("faith", "17:00", 3);
+    const t0 = Date.now();
+    const w = await post(tina.token, out, { note: "Betty had lunch at 3:30." });
+    expect(w.status).toBe(200);
+    expect(Date.now() - t0).toBeLessThan(5000);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(spy).toHaveBeenCalledTimes(1);
+  } finally { spy.mockRestore(); }
+});
