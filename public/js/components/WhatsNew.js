@@ -26,6 +26,19 @@ const wnPill = (bg, fg) => ({ padding: '4px 10px', borderRadius: 8, background: 
 
 const WN_PREVIEWS = {
   // v1.173.0 — each visit's pay and where it is (made-up names and amounts)
+  // v1.174.0 — the bank pays, the card holds (made-up visit and accounts)
+  bankPaysVisits: () => (
+    <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 12.5 }}>
+      <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 8 }}>Jane with Mom {'\u00b7'} 8 hours</div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-primary)', marginBottom: 4 }}>
+        <span>Paid from bank ending 1234</span><b>$211.20</b>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', marginBottom: 4 }}>
+        <span>Card fee</span><span style={{ color: 'var(--color-success)', fontWeight: 700 }}>$0.00</span>
+      </div>
+      <div style={{ color: 'var(--text-secondary)' }}>Hold on card ending 4242 released when it clears</div>
+    </div>
+  ),
   payTrail: () => (
     <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 12.5 }}>
       <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 8 }}>Where your money is</div>

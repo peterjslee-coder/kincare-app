@@ -258,6 +258,8 @@ const FamilyPayments = window.FamilyPayments = () => {
         </div>
         {stripeStatus === 'complete' ? (
           <div>
+            {/* v1.174.0 — bank pays visits by default; the card holds them as a backup */}
+            <VisitPayCard onAddMethod={paymentsEnabled ? handleStripeSetup : null} adding={setupLoading} />
             {methods.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
                 {methods.map((m, i) => (

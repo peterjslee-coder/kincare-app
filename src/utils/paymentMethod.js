@@ -82,6 +82,22 @@ function resolveHoldMethod(stripe, customerId) {
   return resolvePaymentMethod(stripe, customerId, { types: HOLD_TYPES });
 }
 
+/** v1.174.0 — the bank account that pays visits (null = none on file). */
+function resolveBankMethod(stripe, customerId) {
+  return resolvePaymentMethod(stripe, customerId, { types: ["us_bank_account"] });
+}
+
+/**
+ * v1.174.0 — does the card fee apply to this payment method? Credit cards only (Pete, 12/3):
+ * debit and prepaid cards, banks, and anything whose funding we can't read pay no card fee.
+ * Link wallets are backed by a card; Stripe reports that card's funding on the PM when known.
+ */
+function isCreditCard(pmRaw) {
+  if (!pmRaw) return false;
+  const card = pmRaw.card;
+  return !!(card && card.funding === "credit");
+}
+
 /** "ACH bank ending 6789" / "card ending 4242" — for a human, never a raw Stripe id. */
 function describePaymentMethod(pm) {
   if (!pm) return "no saved payment method";
@@ -89,4 +105,4 @@ function describePaymentMethod(pm) {
   return pm.last4 ? `${kind} ending ${pm.last4}` : kind;
 }
 
-module.exports = { resolvePaymentMethod, resolveHoldMethod, describePaymentMethod, ACCEPTED_TYPES, HOLD_TYPES };
+module.exports = { resolvePaymentMethod, resolveHoldMethod, resolveBankMethod, isCreditCard, describePaymentMethod, ACCEPTED_TYPES, HOLD_TYPES };

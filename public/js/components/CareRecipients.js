@@ -834,7 +834,15 @@ const CareRecipients = window.CareRecipients = () => {
             }}>
               Payment setup complete. You're ready to pay caregivers securely through InPlace.
             </div>
-          ) : stripeStatus === 'pending' ? (
+          ) : null}
+          {/* v1.174.0 — tell them up front: bank pays visits, a card is required as the backup,
+              and until there's a bank, a credit card pays the card fee (Pete, 12/3). */}
+          {stripeStatus !== 'pending' && (
+            <div style={{ marginTop: 12 }}>
+              <VisitPayCard onAddMethod={handleStripeConnect} adding={stripeLoading} compact />
+            </div>
+          )}
+          {stripeStatus === 'complete' ? null : stripeStatus === 'pending' ? (
             <div>
               <div style={{
                 padding: '12px 16px',
@@ -856,24 +864,9 @@ const CareRecipients = window.CareRecipients = () => {
               </button>
             </div>
           ) : (
-            <div>
-              <p style={{ color: 'var(--text-secondary)', fontSize: 14, marginBottom: '16px' }}>
-                Connect your bank account or debit card so you can pay caregivers directly through InPlace. Payments are processed securely by Stripe.
-              </p>
-              <ul style={{ color: 'var(--text-secondary)', fontSize: 13, marginBottom: '16px', paddingLeft: '20px' }}>
-                <li style={{ marginBottom: '6px' }}>Secure, encrypted payment processing</li>
-                <li style={{ marginBottom: '6px' }}>Pay caregivers directly after visits</li>
-                <li style={{ marginBottom: '6px' }}>Full transaction history and receipts</li>
-              </ul>
-              <button
-                className="btn btn-primary"
-                onClick={handleStripeConnect}
-                disabled={stripeLoading}
-                style={{ background: '#635bff', borderColor: '#635bff' }}
-              >
-                {stripeLoading ? 'Connecting...' : 'Set Up Payments with Stripe'}
-              </button>
-            </div>
+            <p style={{ color: 'var(--text-secondary)', fontSize: 13, margin: '8px 0 0' }}>
+              Payments are processed securely by Stripe.
+            </p>
           )}
         </div>
 

@@ -4038,6 +4038,27 @@ async function initializeDatabase() {
         `ALTER TABLE hub_review_marks ADD COLUMN IF NOT EXISTS taken_at TIMESTAMPTZ`,
       ],
     },
+    {
+      // v1.174.0 — Pete, 12/3: "bank payments as the default ... require a credit card for
+      // authorization that holds in case the bank account bounces. Stays per visit."
+      // When a visit is paid from the bank, stripe_payment_intent_id moves to the bank charge
+      // (so the Pay trail, tips and refunds follow the money) and the card hold is kept here
+      // until the bank payment clears (then cancelled) or bounces (then captured instead).
+      // bank_payment_status: processing | succeeded | failed.
+      // bank_settlement: the capture inputs, so a bounce can replay them on the card.
+      id: "109_bank_first_visit_pay",
+      statements: [
+        `ALTER TABLE care_sessions ADD COLUMN IF NOT EXISTS card_hold_payment_intent_id TEXT`,
+        `ALTER TABLE care_sessions ADD COLUMN IF NOT EXISTS bank_payment_status TEXT`,
+        `ALTER TABLE care_sessions ADD COLUMN IF NOT EXISTS bank_payment_failed_at TIMESTAMPTZ`,
+        `ALTER TABLE care_sessions ADD COLUMN IF NOT EXISTS bank_settlement TEXT`,
+        // Pete, 12/3: "as soon as there's a bank account linked, it's default payment without
+        // permission unless specifically authorized by that person." NULL = the default (bank
+        // when one is linked); 'card' only when the payer themself chose card, with the time.
+        `ALTER TABLE users ADD COLUMN IF NOT EXISTS visit_pay_preference TEXT`,
+        `ALTER TABLE users ADD COLUMN IF NOT EXISTS visit_pay_preference_set_at TIMESTAMPTZ`,
+      ],
+    },
   ];
   for (const m of MIGRATIONS_V2) {
     if (applied.has(m.id)) continue;

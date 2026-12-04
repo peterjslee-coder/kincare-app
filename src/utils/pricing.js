@@ -106,4 +106,24 @@ function priceVisit({ baseCents, surchargeCents = 0, feePercent }) {
   };
 }
 
-module.exports = { priceFromCaregiverCents, familyChargeFor, planCapture, tipWithCardFee, priceVisit, SURCHARGE_TO_CAREGIVER };
+/**
+ * ─── v1.174.0 — the card fee on a visit paid by CREDIT card ───
+ *
+ * Pete (12/3): "what's the charge inplace is paying on credit cards? add that to the fee until
+ * they add a bank account." A visit paid from a bank costs InPlace 0.8% (capped $5); the same
+ * visit on a card costs 2.9% + 30¢, which used to come out of InPlace's 20%. Now the family pays
+ * it on top — credit cards only (card networks don't allow it on debit; Pete chose credit-only),
+ * and only when the visit is actually paid by card: no bank on file, or the bank payment bounced
+ * and the card backup was charged instead.
+ *
+ * Grossed up like a tip, so that after Stripe's cut on the WHOLE charge, InPlace still nets its
+ * fee: total = ceil((amount + 30) / (1 − 0.029)); cardFee = total − amount.
+ * $211.20 → $217.82, card fee $6.62. The client quotes the same number (a test pins the two).
+ */
+function visitCardFeeCents(amountCents) {
+  const amount = Math.max(0, Math.round(Number(amountCents) || 0));
+  if (!amount) return 0;
+  return Math.ceil((amount + CARD_FIXED_CENTS) / (1 - CARD_PCT)) - amount;
+}
+
+module.exports = { priceFromCaregiverCents, familyChargeFor, planCapture, tipWithCardFee, priceVisit, SURCHARGE_TO_CAREGIVER, visitCardFeeCents, CARD_PCT, CARD_FIXED_CENTS };

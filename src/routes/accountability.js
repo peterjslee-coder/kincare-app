@@ -12,7 +12,7 @@ const { sendPushToUser } = require("./push");
 const ticketRouter = require("./tickets");
 const { captureException } = require("../utils/sentry");
 const { caregiverIdentityVerified } = require("../utils/identity");
-const { resolveHoldMethod, describePaymentMethod } = require("../utils/paymentMethod");
+const { resolveHoldMethod, resolveBankMethod, isCreditCard, describePaymentMethod } = require("../utils/paymentMethod");
 
 // emitToUser injected from server.js at startup
 let _emitToUser = null;
@@ -35,7 +35,7 @@ router.use(authenticate);
 //
 // Latent while the setting says 20, which is the default. Not a reason to leave it.
 const { getPlatformFeePercent, lockSessionFeePercent } = require("../utils/platformFee");
-const { familyChargeFor, planCapture } = require("../utils/pricing"); // v1.107.0
+const { familyChargeFor, planCapture, visitCardFeeCents } = require("../utils/pricing"); // v1.107.0
 // v1.128.0 — "late" now comes from the visit's flex terms; see utils/checkinWindow.js.
 const { arrivalWindowMinutes, checkInDeadlineMinutes, noShowCancelMinutes } = require("../utils/checkinWindow");
 const FAMILY_NO_SHOW_WAIT_MINUTES = 30;
@@ -231,6 +231,12 @@ async function authorizeSessionPayment(sessionId, opts = {}) {
     pm = await resolveHoldMethod(stripe, payerCustomerId);
     if (!pm) return { error: "no_payment_method", payerUserId: session.billing_user_id || session.family_user_id };
 
+    // v1.174.0 — the hold must cover what the CARD would be charged: if the bank payment
+    // bounces (or there is no bank) a credit card also pays the card fee, so hold that too.
+    // Released in full when the bank pays.
+    const holdCardFeeCents = isCreditCard(pm.raw) ? visitCardFeeCents(totalCents) : 0;
+    totalCents += holdCardFeeCents;
+
     // ─── v1.117.0 — a declined card is retried on purpose, not every minute ───
     // See utils/holdDecline.js. The same card that was declined waits AUTO_RETRY_MS between
     // automatic tries; a person tapping "Try the card again" goes now (once a minute); a
@@ -315,6 +321,7 @@ async function authorizeSessionPayment(sessionId, opts = {}) {
         surchargeToPlatformCents: price.surchargeToPlatformCents,
         platformFeeCents, feePercent: price.feePercent, authorizedCents: totalCents,
         ...(mileageReserveCents ? { mileageReserveCents } : {}),
+        ...(holdCardFeeCents ? { cardFeeReserveCents: holdCardFeeCents } : {}),
       },
     });
 
@@ -359,7 +366,7 @@ async function authorizeSessionPayment(sessionId, opts = {}) {
  *
  * Returns { success, captured, remainder? } or { error }.
  */
-async function captureSessionPay(sessionId, billedCents, settlement = {}) {
+async function captureSessionPay(sessionId, billedCents, settlement = {}, opts = {}) {
   {
     const dbGuard = await getDb();
     if (await isDemoSession(dbGuard, sessionId)) {
@@ -373,12 +380,23 @@ async function captureSessionPay(sessionId, billedCents, settlement = {}) {
 
     const session = await db.prepare(`
       SELECT cs.stripe_payment_intent_id, cs.authorized_amount, cs.short_notice_surcharge,
-             cp.stripe_account_id
+             cs.bank_payment_status, cs.scheduled_date, cs.duration_hours,
+             cp.stripe_account_id,
+             fam.stripe_customer_id, fam.visit_pay_preference AS family_pay_preference,
+             bill.stripe_customer_id AS billing_stripe_customer_id,
+             bill.visit_pay_preference AS billing_pay_preference, bill.id AS billing_user_id
         FROM care_sessions cs
         LEFT JOIN caregiver_profiles cp ON cs.caregiver_id = cp.id
+        LEFT JOIN users fam ON cs.family_user_id = fam.id
+        LEFT JOIN users bill ON bill.id = (
+          SELECT ct.billing_user_id FROM care_teams ct
+           WHERE ct.care_recipient_id = cs.care_recipient_id AND ct.billing_user_id IS NOT NULL
+           ORDER BY ct.billing_user_id LIMIT 1)
        WHERE cs.id = ?
     `).get(sessionId);
     if (!session?.stripe_payment_intent_id) return { error: "No payment authorization found" };
+    const payerCustomerId = session.billing_stripe_customer_id || session.stripe_customer_id;
+    const payerPreference = session.billing_user_id ? session.billing_pay_preference : session.family_pay_preference;
 
     // v1.109.0 — `billedCents` is what the visit came to for the caregiver's side, surcharge
     // included (estimated_cost, adjusted at check-out). The surcharge is separated back out
@@ -403,12 +421,64 @@ async function captureSessionPay(sessionId, billedCents, settlement = {}) {
     let mil = { cents: 0, feeCents: 0 };
     try { mil = await mileageMod.owedForCapture(db, sessionId); }
     catch (e) { captureException(e, { where: "accountability: mileage for capture", sessionId }); }
+    // ─── v1.174.0 — the bank pays the visit; the card hold is the backup ───
+    //
+    // Pete, 12/3: "bank payments as the default ... require a credit card for authorization
+    // that holds in case the bank account bounces. Stays per visit." And: "as soon as there's
+    // a bank account linked, it's default payment ... unless specifically authorized by that
+    // person" — so the only way off the bank is the payer's own visit_pay_preference = 'card'.
+    // A bank that already bounced on this visit is never tried again for it (forceCard).
+    if (!opts.forceCard && payerPreference !== "card" && session.bank_payment_status !== "failed" && payerCustomerId) {
+      let bank = null;
+      try { bank = await resolveBankMethod(stripe, payerCustomerId); }
+      catch (e) { captureException(e, { where: "accountability: bank lookup", sessionId }); }
+      if (bank) {
+        const viaBank = await settleVisitByBank(db, stripe, sessionId, session, {
+          bank, payerCustomerId, price, mil, billedCents, settlement,
+        });
+        if (viaBank.success) return viaBank;
+        // The bank refused outright (not a later bounce): nothing moved, so the card hold
+        // settles the visit now, exactly as it did before this release.
+        console.warn(`[accountability] Bank payment not possible for ${sessionId.slice(0, 8)} (${viaBank.error}); settling on the card hold`);
+      }
+    }
+
+    // ─── Card settlement (no bank, the payer chose card, or the bank bounced) ───
+    // v1.174.0 — a CREDIT card also pays the card fee (Pete, 12/3), on the visit's whole total.
+    let holdPi = null;
+    try { holdPi = await stripe.paymentIntents.retrieve(session.stripe_payment_intent_id, { expand: ["payment_method"] }); }
+    catch (e) { captureException(e, { where: "accountability: read hold before capture", sessionId }); }
+    const holdPm = holdPi && typeof holdPi.payment_method === "object" ? holdPi.payment_method : null;
+    const cardFeeCents = isCreditCard(holdPm)
+      ? visitCardFeeCents(price.familyTotalCents + mil.cents + mil.feeCents)
+      : 0;
+    // A hold that is gone (expired after 7 days, or cancelled) cannot be captured: the whole
+    // amount is charged to the same card as a fresh payment instead.
+    // An expired authorization is "canceled" at Stripe; anything else goes through the capture.
+    const holdLive = !holdPi || holdPi.status !== "canceled";
     const plan = planCapture({
       caregiverCents: price.caregiverCents + mil.cents,
-      platformFeeCents: price.platformFeeCents + mil.feeCents,
-      authorizedCents: session.authorized_amount,
+      platformFeeCents: price.platformFeeCents + mil.feeCents + cardFeeCents,
+      authorizedCents: holdLive ? session.authorized_amount : 0,
     });
-    if (plan.captureCents <= 0) return { error: "Nothing to capture" };
+    if (plan.captureCents <= 0 && plan.remainderCents <= 0) return { error: "Nothing to capture" };
+    if (plan.captureCents <= 0) {
+      const fresh = await chargeRemainder(stripe, sessionId, session, plan);
+      if (!fresh || !fresh.charged) return { error: (fresh && (fresh.error || fresh.skipped)) || "Card charge failed" };
+      await db.prepare("UPDATE care_sessions SET payment_captured_at = NOW(), payment_status = 'paid', stripe_payment_intent_id = ? WHERE id = ?")
+        .run(fresh.id, sessionId);
+      const partiesF = await require("../utils/ledger").partiesFor(db, sessionId);
+      await require("../utils/ledger").record(db, {
+        sessionId, ...partiesF, kind: "remainder",
+        familyCents: plan.remainderCents, caregiverCents: plan.remainderToCaregiver,
+        platformCents: plan.remainderCents - plan.remainderToCaregiver - cardFeeCents - mil.feeCents,
+        cardFeeCents: cardFeeCents + mil.feeCents, stripePaymentIntent: fresh.id,
+        breakdown: { why: "the card hold had lapsed, so the card was charged directly",
+          baseCents: price.baseCents, platformFeeCents: price.platformFeeCents, feePercent: price.feePercent,
+          caregiverCents: price.caregiverCents, cardFeeCents, familyTotalCents: plan.remainderCents },
+      });
+      return { success: true, captured: plan.remainderCents, plan, card: true, cardFeeCents, cardLabel: cardLabelOf(holdPm) };
+    }
 
     let captured;
     try {
@@ -452,7 +522,8 @@ async function captureSessionPay(sessionId, billedCents, settlement = {}) {
       surchargeToCaregiverCents: price.surchargeToCaregiverCents,
       surchargeToPlatformCents: price.surchargeToPlatformCents,
       platformFeeCents: price.platformFeeCents, feePercent: price.feePercent,
-      caregiverCents: price.caregiverCents, familyTotalCents: price.familyTotalCents + mil.cents + mil.feeCents,
+      caregiverCents: price.caregiverCents, familyTotalCents: price.familyTotalCents + mil.cents + mil.feeCents + cardFeeCents,
+      ...(cardFeeCents ? { cardFeeCents } : {}),
       ...(mil.cents ? { mileageCents: mil.cents, mileageFeeCents: mil.feeCents, mileageMiles: mil.miles, mileageRateCents: mil.rateCents } : {}),
       authorizedCents: Math.round(session.authorized_amount || 0),
       capturedCents: plan.captureCents, remainderCents: plan.remainderCents,
@@ -461,8 +532,9 @@ async function captureSessionPay(sessionId, billedCents, settlement = {}) {
       sessionId, ...parties, kind: "capture",
       familyCents: plan.captureCents, caregiverCents: Math.min(price.caregiverCents + mil.cents, plan.captureCents),
       // The card percentage on mileage is pass-through to Stripe, not InPlace income.
-      platformCents: Math.max(0, plan.captureFeeCents - Math.min(mil.feeCents, plan.captureFeeCents)),
-      cardFeeCents: Math.min(mil.feeCents, plan.captureFeeCents),
+      // v1.174.0 — the card fee on a credit-card visit is pass-through too.
+      platformCents: Math.max(0, plan.captureFeeCents - Math.min(mil.feeCents + cardFeeCents, plan.captureFeeCents)),
+      cardFeeCents: Math.min(mil.feeCents + cardFeeCents, plan.captureFeeCents),
       stripePaymentIntent: session.stripe_payment_intent_id,
       breakdown,
     });
@@ -480,11 +552,203 @@ async function captureSessionPay(sessionId, billedCents, settlement = {}) {
         });
       }
     }
-    return { success: true, captured: captured.amount_received, plan, remainder };
+    return { success: true, captured: captured.amount_received, plan, remainder, card: true, cardFeeCents, cardLabel: cardLabelOf(holdPm) };
   } catch (err) {
     console.error(`[accountability] Capture failed for session ${sessionId.slice(0, 8)}:`, err.message);
     return { error: err.message };
   }
+}
+
+function cardLabelOf(pmRaw) {
+  const c = pmRaw && pmRaw.card;
+  if (!c) return "your card";
+  const brand = c.brand ? c.brand.charAt(0).toUpperCase() + c.brand.slice(1) : "Card";
+  return c.last4 ? `${brand} ending ${c.last4}` : brand;
+}
+
+/**
+ * v1.174.0 — pay a finished visit from the payer's bank (ACH), keeping the card hold open as
+ * the backup until the bank payment clears (webhook → onBankVisitPayment).
+ *
+ * The family pays caregiver + InPlace fee, no card fee. The caregiver's share goes to her the
+ * same way as a card visit (destination charge), arriving when the ACH payment settles.
+ * stripe_payment_intent_id moves to the bank charge so the Pay trail, tips and refunds follow
+ * the money; the hold's id moves to card_hold_payment_intent_id.
+ *
+ * Returns { success, bank: true, ... } or { error } — an error means NOTHING moved and the
+ * caller settles on the card exactly as before.
+ */
+async function settleVisitByBank(db, stripe, sessionId, session, { bank, payerCustomerId, price, mil, billedCents, settlement }) {
+  const caregiverCents = price.caregiverCents + mil.cents;
+  const appFeeCents = price.platformFeeCents + mil.feeCents;
+  const totalCents = caregiverCents + appFeeCents;
+  if (totalCents < 50) return { error: "below Stripe minimum" };
+  if (!session.stripe_account_id) return { error: "caregiver has no Stripe account" };
+  const holdPiId = session.stripe_payment_intent_id;
+
+  let intent;
+  try {
+    intent = await stripe.paymentIntents.create({
+      amount: totalCents,
+      currency: "usd",
+      customer: payerCustomerId,
+      payment_method: bank.id,
+      payment_method_types: ["us_bank_account"],
+      confirm: true,
+      off_session: true,
+      application_fee_amount: appFeeCents,
+      transfer_data: { destination: session.stripe_account_id },
+      metadata: {
+        inplace_session_id: sessionId,
+        type: "session_bank_payment",
+        inplace_card_hold_pi: holdPiId,
+      },
+      description: `Care session — ${session.scheduled_date || ""} (${session.duration_hours || ""}h), paid from bank`.trim(),
+    }, { idempotencyKey: `inplace_bankpay_${sessionId}_${totalCents}_${bank.id}` });
+  } catch (err) {
+    captureException(err, { where: "accountability: bank visit payment", sessionId });
+    return { error: err.message || "bank payment refused" };
+  }
+  if (!["processing", "succeeded"].includes(intent.status)) {
+    // Not charged (e.g. the bank needs re-verification). Cancel it so it can never complete
+    // later on top of the card capture the caller is about to make.
+    try { await stripe.paymentIntents.cancel(intent.id); } catch (e) { captureException(e, { where: "accountability: cancel unusable bank PI", sessionId }); }
+    return { error: `bank payment ${intent.status}` };
+  }
+
+  const bankStatus = intent.status === "succeeded" ? "succeeded" : "processing";
+  await db.prepare(`
+    UPDATE care_sessions SET
+      card_hold_payment_intent_id = stripe_payment_intent_id,
+      stripe_payment_intent_id = ?,
+      payment_captured_at = NOW(),
+      payment_status = 'paid',
+      bank_payment_status = ?,
+      bank_payment_failed_at = NULL,
+      bank_settlement = ?
+    WHERE id = ?
+  `).run(intent.id, bankStatus, JSON.stringify({ billedCents, settlement: settlement || {} }), sessionId);
+
+  if (mil.cents > 0) {
+    try { await require("../utils/mileage").markCapturedWithVisit(db, sessionId, intent.id, mil.feeCents); }
+    catch (e) { captureException(e, { where: "accountability: mark mileage paid by bank", sessionId }); }
+  }
+
+  const ledger = require("../utils/ledger");
+  await ledger.record(db, {
+    sessionId, ...(await ledger.partiesFor(db, sessionId)), kind: "capture",
+    // 'processing' until the bank payment clears: the Pay drawer's totals count only
+    // succeeded rows, which is the truth while ACH is in flight.
+    status: bankStatus,
+    familyCents: totalCents, caregiverCents, platformCents: price.platformFeeCents, cardFeeCents: mil.feeCents,
+    stripePaymentIntent: intent.id,
+    breakdown: {
+      ...(settlement.breakdown || {}),
+      hours: settlement.billedHours != null ? settlement.billedHours : (settlement.breakdown || {}).hours,
+      baseCents: price.baseCents, surchargeCents: price.surchargeCents,
+      surchargeToCaregiverCents: price.surchargeToCaregiverCents,
+      surchargeToPlatformCents: price.surchargeToPlatformCents,
+      platformFeeCents: price.platformFeeCents, feePercent: price.feePercent,
+      caregiverCents: price.caregiverCents, familyTotalCents: totalCents,
+      ...(mil.cents ? { mileageCents: mil.cents, mileageFeeCents: mil.feeCents, mileageMiles: mil.miles, mileageRateCents: mil.rateCents } : {}),
+      paidBy: "bank", bankName: bank.brand, bankLast4: bank.last4, cardHoldKeptAsBackup: holdPiId,
+    },
+  });
+
+  if (bankStatus === "succeeded") await releaseCardHold(stripe, sessionId, holdPiId);
+  console.log(`[accountability] Visit ${sessionId.slice(0, 8)} paid from bank: $${(totalCents / 100).toFixed(2)} on ${describePaymentMethod(bank)} (PI: ${intent.id}); card hold ${holdPiId} kept until it clears`);
+  return { success: true, bank: true, captured: totalCents, paymentIntentId: intent.id };
+}
+
+async function releaseCardHold(stripe, sessionId, holdPiId) {
+  if (!holdPiId) return;
+  try {
+    const pi = await stripe.paymentIntents.retrieve(holdPiId);
+    if (pi && pi.status === "requires_capture") {
+      await stripe.paymentIntents.cancel(holdPiId, { cancellation_reason: "requested_by_customer" },
+        { idempotencyKey: `inplace_release_hold_${holdPiId}` });
+      console.log(`[accountability] Card hold ${holdPiId} released — the bank paid visit ${sessionId.slice(0, 8)}`);
+    }
+  } catch (e) {
+    // A hold left open lapses on its own in 7 days; it is never captured once the bank paid.
+    captureException(e, { where: "accountability: release card hold after bank paid", sessionId, holdPiId });
+  }
+}
+
+/**
+ * v1.174.0 — the bank payment for a visit cleared or bounced (Stripe webhook).
+ *   cleared → mark it, release the card hold.
+ *   bounced → move the visit back onto its card hold and settle there (credit card fee
+ *             included — Pete, 12/3), then tell the payer. A card that fails too leaves the
+ *             visit 'pending' for the auto-pay sweep, which will not retry this bank.
+ */
+async function onBankVisitPayment(intent, outcome) {
+  const sessionId = intent && intent.metadata && intent.metadata.inplace_session_id;
+  if (!sessionId) return { skipped: "no session" };
+  const db = await getDb();
+  const stripe = getStripe();
+  const row = await db.prepare(`
+    SELECT cs.id, cs.card_hold_payment_intent_id, cs.bank_payment_status, cs.bank_settlement,
+           cs.scheduled_date, cs.family_user_id,
+           (SELECT ct.billing_user_id FROM care_teams ct
+             WHERE ct.care_recipient_id = cs.care_recipient_id AND ct.billing_user_id IS NOT NULL LIMIT 1) AS billing_user_id
+      FROM care_sessions cs WHERE cs.id = ? AND cs.stripe_payment_intent_id = ?
+  `).get(sessionId, intent.id);
+  if (!row) return { skipped: "not this visit's current payment" };
+
+  if (outcome === "succeeded") {
+    if (row.bank_payment_status === "succeeded") return { skipped: "already" };
+    await db.prepare("UPDATE care_sessions SET bank_payment_status = 'succeeded' WHERE id = ?").run(sessionId);
+    await db.prepare("UPDATE ledger_entries SET status = 'succeeded' WHERE stripe_payment_intent = ? AND kind = 'capture'").run(intent.id);
+    await releaseCardHold(stripe, sessionId, row.card_hold_payment_intent_id);
+    return { cleared: true };
+  }
+
+  if (row.bank_payment_status === "failed") return { skipped: "already" };
+  const moved = await db.prepare(`
+    UPDATE care_sessions SET
+      stripe_payment_intent_id = card_hold_payment_intent_id,
+      payment_status = 'authorized', payment_captured_at = NULL,
+      bank_payment_status = 'failed', bank_payment_failed_at = NOW()
+    WHERE id = ? AND stripe_payment_intent_id = ?
+  `).run(sessionId, intent.id);
+  if (moved && moved.changes === 0) return { skipped: "raced" };
+  await db.prepare("UPDATE ledger_entries SET status = 'failed' WHERE stripe_payment_intent = ? AND kind = 'capture'").run(intent.id);
+  // Mileage rode on the bank charge; put it back so the card capture carries it.
+  await db.prepare("UPDATE care_sessions SET mileage_status = 'owed' WHERE id = ? AND mileage_pi = ?").run(sessionId, intent.id);
+
+  let saved = {};
+  try { saved = JSON.parse(row.bank_settlement || "{}"); } catch { saved = {}; }
+  const bankCents = intent.amount || 0;
+  const r = row.card_hold_payment_intent_id
+    ? await captureSessionPay(sessionId, saved.billedCents || 0, saved.settlement || {}, { forceCard: true })
+    : { error: "no card hold on file" };
+  const payer = row.billing_user_id || row.family_user_id;
+  const why = (intent.last_payment_error && intent.last_payment_error.message) || "the bank returned it";
+  if (r && r.success) {
+    try {
+      const { sendPushToUser } = require("./push");
+      const charged = ((r.captured || 0) + ((r.remainder && r.remainder.charged && r.remainder.cents) || 0));
+      sendPushToUser(payer, {
+        title: "Bank payment returned",
+        body: `Your bank returned the $${(bankCents / 100).toFixed(2)} payment for the ${row.scheduled_date} visit. We charged ${r.cardLabel || "your card"} $${(charged / 100).toFixed(2)} instead${r.cardFeeCents ? ` (includes the $${(r.cardFeeCents / 100).toFixed(2)} card fee)` : ""}.`,
+        data: { type: "bank_payment_returned", sessionId, page: "account" },
+      }, "bank_payment_returned").catch(() => {});
+    } catch (e) { captureException(e, { where: "accountability: bank-returned notify", sessionId }); }
+    captureException(new Error(`Bank payment returned for visit; card backup charged (${why})`), { where: "accountability: bank bounce", sessionId, level: "warning" });
+    return { bounced: true, cardCharged: true };
+  }
+  await db.prepare("UPDATE care_sessions SET payment_status = 'pending' WHERE id = ? AND payment_status = 'authorized'").run(sessionId);
+  captureException(new Error(`Bank payment returned AND card backup failed: ${r && r.error}`), { where: "accountability: bank bounce", sessionId });
+  try {
+    const { sendPushToUser } = require("./push");
+    sendPushToUser(payer, {
+      title: "Payment needed",
+      body: `Your bank returned the payment for the ${row.scheduled_date} visit, and your card didn't go through either. Open the app to pay.`,
+      data: { type: "payment_needed", sessionId, page: "home" },
+    }, "payment_needed").catch(() => {});
+  } catch (e) { captureException(e, { where: "accountability: bank+card failed notify", sessionId }); }
+  return { bounced: true, cardCharged: false };
 }
 
 async function chargeRemainder(stripe, sessionId, session, plan) {
@@ -549,13 +813,15 @@ async function chargeTip(sessionId, tipCents) {
   try {
     const stripe = getStripe();
     const s = await db.prepare(`
-      SELECT cs.stripe_payment_intent_id, cp.stripe_account_id
+      SELECT cs.stripe_payment_intent_id, cs.card_hold_payment_intent_id, cp.stripe_account_id
         FROM care_sessions cs LEFT JOIN caregiver_profiles cp ON cp.id = cs.caregiver_id
        WHERE cs.id = ?
     `).get(sessionId);
     if (!s || !s.stripe_payment_intent_id) return { error: "No card on file for this visit" };
     if (!s.stripe_account_id) return { error: "The caregiver can't receive payments yet" };
-    const paid = await stripe.paymentIntents.retrieve(s.stripe_payment_intent_id);
+    // v1.174.0 — a bank-paid visit keeps its card on the hold's PaymentIntent. A tip is a card
+    // charge (the family covers the card fee on it, and it must settle now, not in 3 days).
+    const paid = await stripe.paymentIntents.retrieve(s.card_hold_payment_intent_id || s.stripe_payment_intent_id);
     if (!paid || !paid.customer || !paid.payment_method) return { error: "No card on file for this visit" };
     const intent = await stripe.paymentIntents.create({
       amount: q.totalCents,
@@ -1766,6 +2032,7 @@ module.exports = router;
 module.exports.authorizeSessionPayment = authorizeSessionPayment;
 module.exports.captureSessionPayment = captureSessionPayment;
 module.exports.captureSessionPay = captureSessionPay; // v1.107.0
+module.exports.onBankVisitPayment = onBankVisitPayment; // v1.174.0
 module.exports.chargeTip = chargeTip; // v1.108.1
 module.exports.voidSessionPayment = voidSessionPayment;
 module.exports.isDemoSession = isDemoSession;
