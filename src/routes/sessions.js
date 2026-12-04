@@ -927,11 +927,21 @@ router.post("/", requireRole("family", "care_for"), validateSession, async (req,
     // v1.106.11 — the same resolver the hold and the charge use. This gate accepted card,
     // link and bank; auto-pay looked for bank and card only. A family whose saved method is
     // Link passed here at booking and could not be charged afterwards.
-    const { resolvePaymentMethod } = require("../utils/paymentMethod");
+    const { resolvePaymentMethod, resolveHoldMethod } = require("../utils/paymentMethod");
     const hasMethod = !!(await resolvePaymentMethod(stripe, payerCustomerId));
     if (!hasMethod) {
       return res.status(402).json({
         error: 'No saved payment method found. Please add a card or bank account before booking care.',
+        code: 'NO_PAYMENT_METHOD',
+      });
+    }
+    // v1.173.1 — every visit is held on a card the day before (Stripe cannot hold a bank
+    // account), so a bank-only payer could book and then never pass check-in. Pete, 12/3:
+    // "require a credit card for authorization that holds in case the bank account bounces."
+    const hasCard = !!(await resolveHoldMethod(stripe, payerCustomerId));
+    if (!hasCard) {
+      return res.status(402).json({
+        error: 'Please add a card before booking. We hold each visit on the card the day before, as a backup to your bank account.',
         code: 'NO_PAYMENT_METHOD',
       });
     }

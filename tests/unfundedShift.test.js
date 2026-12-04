@@ -19,7 +19,7 @@ describe("the actual bug: a PaymentIntent with no payment method", () => {
     // because it's missing a payment method", which is exactly what Pete's phone showed.
     expect(a).not.toMatch(/payment_method: undefined/);
     // v1.117.0 — `pm` is declared outside the try so a decline can name the card it was.
-    expect(a).toMatch(/pm = await resolvePaymentMethod\(stripe, payerCustomerId\)/);
+    expect(a).toMatch(/pm = await resolveHoldMethod\(stripe, payerCustomerId\)/);
     expect(a).toMatch(/payment_method: pm\.id/);
     expect(a).toMatch(/payment_method_types: \[pm\.type\]/);
   });
@@ -87,13 +87,40 @@ describe("one resolver, so the money paths cannot disagree again", () => {
 
   test("all four money paths use it — the booking gate, the hold, the charge, the receipt", () => {
     expect(code("src/routes/sessions.js")).toMatch(/await resolvePaymentMethod\(stripe, payerCustomerId\)/);
-    expect(code("src/routes/accountability.js")).toMatch(/await resolvePaymentMethod\(stripe, payerCustomerId\)/);
+    expect(code("src/routes/accountability.js")).toMatch(/await resolveHoldMethod\(stripe, payerCustomerId\)/);
     const pay = code("src/routes/payments.js");
     expect(pay).toMatch(/const chosenPM = await resolvePaymentMethod\(stripe, customerId\)/);
     expect(pay).toMatch(/const pmBrand = chosenPM\.brand/);
     // and nobody hand-rolls the list any more
     expect(pay).not.toMatch(/type: "us_bank_account", limit: 1 \}\);\s*\n\s*if \(!paymentMethods/);
     expect(code("src/routes/sessions.js")).not.toMatch(/for \(const pmType of \["card", "link", "us_bank_account"\]\)/);
+  });
+});
+
+describe("v1.173.1 — the hold is card-only (Stripe cannot hold a bank account)", () => {
+  const { resolveHoldMethod, HOLD_TYPES } = require("../src/utils/paymentMethod");
+  const bankAndCard = { paymentMethods: { list: async ({ type }) => {
+    if (type === "us_bank_account") return { data: [{ id: "pm_bank", type: "us_bank_account", us_bank_account: { last4: "0471", bank_name: "Truist" } }] };
+    if (type === "card") return { data: [{ id: "pm_card", type: "card", card: { last4: "2293", brand: "visa" } }] };
+    return { data: [] };
+  } } };
+
+  test("with a bank AND a card on file, the hold takes the card", async () => {
+    expect(await resolveHoldMethod(bankAndCard, "cus_x")).toMatchObject({ id: "pm_card", type: "card" });
+  });
+
+  test("a bank-only payer has no hold method", async () => {
+    const bankOnly = { paymentMethods: { list: async ({ type }) => type === "us_bank_account"
+      ? { data: [{ id: "pm_bank", type: "us_bank_account", us_bank_account: { last4: "0471" } }] } : { data: [] } } };
+    expect(await resolveHoldMethod(bankOnly, "cus_x")).toBeNull();
+  });
+
+  test("HOLD_TYPES never includes a bank", () => {
+    expect(HOLD_TYPES).not.toContain("us_bank_account");
+  });
+
+  test("the booking gate requires a card", () => {
+    expect(code("src/routes/sessions.js")).toMatch(/const hasCard = !!\(await resolveHoldMethod\(stripe, payerCustomerId\)\)/);
   });
 });
 

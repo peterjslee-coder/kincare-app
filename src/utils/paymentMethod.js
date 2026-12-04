@@ -43,9 +43,19 @@
  */
 const ACCEPTED_TYPES = ["us_bank_account", "card", "link"];
 
-async function resolvePaymentMethod(stripe, customerId) {
+/**
+ * v1.173.1 — the pre-visit HOLD can only ever be on a card (or a Link wallet backed by one).
+ *
+ * Stripe does not support capture_method:"manual" for ACH Direct Debit — a bank account cannot
+ * be held and captured later. The hold used resolvePaymentMethod(), which prefers the bank, so
+ * the moment a payer added a bank account (Sara, Dec 3: Truist ****0471 next to her Visa) every
+ * future hold would have been refused by Stripe, and check-in with it.
+ */
+const HOLD_TYPES = ["card", "link"];
+
+async function resolvePaymentMethod(stripe, customerId, { types = ACCEPTED_TYPES } = {}) {
   if (!stripe || !customerId) return null;
-  for (const type of ACCEPTED_TYPES) {
+  for (const type of types) {
     let list;
     // Not every type is enabled on every account or API version; an unsupported type must
     // mean "keep looking", never "this customer has nothing".
@@ -67,6 +77,11 @@ async function resolvePaymentMethod(stripe, customerId) {
   return null;
 }
 
+/** The card (or Link) that carries the pre-visit hold. null = no card on file. */
+function resolveHoldMethod(stripe, customerId) {
+  return resolvePaymentMethod(stripe, customerId, { types: HOLD_TYPES });
+}
+
 /** "ACH bank ending 6789" / "card ending 4242" — for a human, never a raw Stripe id. */
 function describePaymentMethod(pm) {
   if (!pm) return "no saved payment method";
@@ -74,4 +89,4 @@ function describePaymentMethod(pm) {
   return pm.last4 ? `${kind} ending ${pm.last4}` : kind;
 }
 
-module.exports = { resolvePaymentMethod, describePaymentMethod, ACCEPTED_TYPES };
+module.exports = { resolvePaymentMethod, resolveHoldMethod, describePaymentMethod, ACCEPTED_TYPES, HOLD_TYPES };
