@@ -525,6 +525,7 @@ const Caregivers = window.Caregivers = () => {
                 fontSize: '20px', fontWeight: 700, color: 'var(--text-primary)',
                 cursor: 'pointer', textAlign: 'left',
               }}>{privacyName(cg, isAssigned)}</button>
+              {cg.isBackgroundChecked && <VettedSeal size={18} />}
               {isAssigned && (
                 <span style={{ padding: '2px 8px', background: 'var(--color-success-bg)', color: 'var(--color-success)', borderRadius: '10px', fontSize: '10px', fontWeight: 600 }}>Assigned</span>
               )}
@@ -556,7 +557,7 @@ const Caregivers = window.Caregivers = () => {
                 <span key={i} style={{ padding: '2px 8px', background: 'var(--bg-highlight)', color: 'var(--role-color)', borderRadius: '10px', fontSize: '10px', fontWeight: 500 }}>{s}</span>
               ))}
               {cg.isBackgroundChecked ? (
-                <span style={{ padding: '2px 8px', background: 'var(--color-info-bg)', color: 'var(--color-info)', borderRadius: '10px', fontSize: '10px', fontWeight: 500 }}>✓ Background checked</span>
+                <VettedPill small />
               ) : cg.familyBrought ? (
                 // v1.105.186 — the family added this person themselves. Say that, not "approved".
                 <span style={{ padding: '2px 8px', background: 'var(--color-warning-bg, #fff8e1)', color: 'var(--color-warning, #f57f17)', borderRadius: '10px', fontSize: '10px', fontWeight: 500 }} title="You added this caregiver yourself. InPlace has not checked their background.">🤝 Your caregiver · no background check</span>

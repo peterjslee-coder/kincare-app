@@ -176,7 +176,7 @@ router.get("/suggestions", async (req, res) => {
         u.first_name, u.last_name,
         cp.hourly_rate, cp.rate_daytime, cp.rate_nighttime, cp.rate_overnight,
         cp.specialties, cp.certifications, cp.open_to_interview,
-        cp.rating_avg, cp.rating_count, cp.is_available,
+        cp.rating_avg, cp.rating_count, cp.is_available, cp.is_background_checked,
         cp.location_city, cp.location_state,
         COUNT(DISTINCT cs.id) AS visit_count,
         MAX(cs.scheduled_date) AS last_visit,
@@ -224,7 +224,7 @@ router.get("/suggestions", async (req, res) => {
       GROUP BY cp.id, cp.user_id, u.first_name, u.last_name,
         cp.hourly_rate, cp.rate_daytime, cp.rate_nighttime, cp.rate_overnight,
         cp.specialties, cp.certifications, cp.open_to_interview,
-        cp.rating_avg, cp.rating_count, cp.is_available,
+        cp.rating_avg, cp.rating_count, cp.is_available, cp.is_background_checked,
         cp.location_city, cp.location_state
       ORDER BY
         COALESCE(MAX(CASE WHEN ca.is_favorite = 1 THEN 1 ELSE 0 END), 0) DESC,
@@ -251,7 +251,7 @@ router.get("/suggestions", async (req, res) => {
             u.first_name, u.last_name,
             cp.hourly_rate, cp.rate_daytime, cp.rate_nighttime, cp.rate_overnight,
             cp.specialties, cp.certifications, cp.open_to_interview,
-            cp.rating_avg, cp.rating_count, cp.is_available,
+            cp.rating_avg, cp.rating_count, cp.is_available, cp.is_background_checked,
             cp.location_city, cp.location_state, cp.latitude, cp.longitude
           FROM caregiver_profiles cp
           JOIN users u ON cp.user_id = u.id

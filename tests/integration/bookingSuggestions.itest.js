@@ -102,3 +102,18 @@ test("booked: an overlapping confirmed visit is flagged; with this person it say
   const noWindow = await get(family.token, `careRecipientId=${recipientId}`);
   expect(noWindow.body.suggestions.every((c) => c.booked === undefined)).toBe(true);
 });
+
+// v1.174.2 — the picker draws the blue Vetted check from is_background_checked, so every branch
+// of the suggestions query has to carry it (known caregivers AND the nearby list).
+test("is_background_checked rides along for the Vetted check", async () => {
+  const { db, family, recipientId, today } = await setup();
+  const vetted = await caregiver(db, "Vetted");
+  const plain = await caregiver(db, "Plain");
+  await db.prepare("UPDATE caregiver_profiles SET is_background_checked = 1 WHERE id = ?").run(vetted.profileId);
+  await visit(db, { recipientId, familyId: family.user.id, profileId: vetted.profileId, date: BookingRank.minusDays(today, 2) });
+  const res = await get(family.token, `careRecipientId=${recipientId}`);
+  expect(res.status).toBe(200);
+  const by = Object.fromEntries(res.body.suggestions.map((c) => [c.first_name, c]));
+  expect(Number(by.Vetted.is_background_checked)).toBe(1);
+  if (by.Plain) expect(Number(by.Plain.is_background_checked || 0)).toBe(0);
+});

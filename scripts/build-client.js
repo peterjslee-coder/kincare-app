@@ -46,6 +46,7 @@ const scripts = [
   "js/components/ErrorBoundary.js",
   "js/components/TimezoneHelper.js",
   "js/components/InPlaceIcon.js",
+  "js/components/VettedBadge.js", // v1.174.2 — the blue Vetted check; profiles, lists, the picker
   "js/components/CareStoryWalkthrough.js",
   "js/components/CaregiverTour.js", // v1.105.194 — the caregiver's first-visit tour; CaretakerHub and app.js use it
   "js/components/SplashPage.js",

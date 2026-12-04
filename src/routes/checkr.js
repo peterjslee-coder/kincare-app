@@ -8,6 +8,10 @@ const { captureException } = require("../utils/sentry");
 const { phaseFor, PHASE } = require("../constants/checkrStatus");
 const { blockPendingAdminReview } = require("../utils/caregiverBlock");
 const { recordCheckrEvent, evidenceFor, evidenceForMany, notifyAdmins } = require("../utils/checkrEvidence");
+// v1.174.2 — Pete, 12/4: a "background check … Tina Houston" push "just opens the app. take me to
+// admin/bg checks." The webhook pushes went out with no data at all, so the router had nothing
+// to route on. Every admin-facing Checkr push now carries this.
+const ADMIN_BG_PUSH = { type: "checkr_update", page: "admin", adminTab: "bgchecks" };
 const { requestIfReady: requestBgCheckIfReady, readiness: bgReadiness } = require("../utils/bgCheckRequest"); // v1.132.0
 
 const router = express.Router();
@@ -611,6 +615,7 @@ async function blockOnAdverse(db, candidateId, source, caregiverReason) {
         body,
         {
           type: "checkr_blocked",
+          page: "admin", adminTab: "bgchecks", // v1.174.2
           userId: result.userId,
           source,
           wasCleared: result.wasCleared,
@@ -810,7 +815,7 @@ router.post("/webhook", express.raw({ type: "application/json", limit: "100kb" }
           try {
             const { sendPushToUser } = require("../utils/push");
             if (sendPushToUser) {
-              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100)); }
+              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100), ADMIN_BG_PUSH); }
             }
           } catch (e) { captureException(e, { where: "checkr: admin alert push (report complete)" }); }
         } catch (alertErr) {
@@ -872,7 +877,7 @@ router.post("/webhook", express.raw({ type: "application/json", limit: "100kb" }
               try {
                 const { sendPushToUser } = require("../utils/push");
                 if (sendPushToUser) {
-                  for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100)); }
+                  for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100), ADMIN_BG_PUSH); }
                 }
               } catch (e) { captureException(e, { where: "checkr: admin alert push (invitation)" }); }
             }
@@ -956,7 +961,7 @@ router.post("/webhook", express.raw({ type: "application/json", limit: "100kb" }
           try {
             const { sendPushToUser } = require("../utils/push");
             if (sendPushToUser) {
-              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100)); }
+              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100), ADMIN_BG_PUSH); }
             }
           } catch (e) { captureException(e, { where: "checkr: admin alert push (report created)" }); }
         } catch (alertErr) {
@@ -1007,7 +1012,7 @@ router.post("/webhook", express.raw({ type: "application/json", limit: "100kb" }
           try {
             const { sendPushToUser } = require("../utils/push");
             if (sendPushToUser) {
-              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100)); }
+              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100), ADMIN_BG_PUSH); }
             }
           } catch (e) { captureException(e, { where: "checkr: admin alert push (report pending)" }); }
         } catch (alertErr) {
@@ -1054,7 +1059,7 @@ router.post("/webhook", express.raw({ type: "application/json", limit: "100kb" }
           try {
             const { sendPushToUser } = require("../utils/push");
             if (sendPushToUser) {
-              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100)); }
+              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100), ADMIN_BG_PUSH); }
             }
           } catch (e) { captureException(e, { where: "checkr: admin alert push (report engaged)" }); }
         } catch (alertErr) {
@@ -1125,7 +1130,7 @@ router.post("/webhook", express.raw({ type: "application/json", limit: "100kb" }
           try {
             const { sendPushToUser } = require("../utils/push");
             if (sendPushToUser) {
-              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100)); }
+              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100), ADMIN_BG_PUSH); }
             }
           } catch (e) { captureException(e, { where: "checkr: admin alert push (adverse action)" }); }
         } catch (alertErr) {
@@ -1273,7 +1278,7 @@ router.post("/webhook", express.raw({ type: "application/json", limit: "100kb" }
           try {
             const { sendPushToUser } = require("../utils/push");
             if (sendPushToUser) {
-              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100)); }
+              for (const admin of admins) { await sendPushToUser(db, admin.id, title, msg.substring(0, 100), ADMIN_BG_PUSH); }
             }
           } catch (e) { captureException(e, { where: "checkr: admin alert push (manual review)" }); }
         } catch (alertErr) {
