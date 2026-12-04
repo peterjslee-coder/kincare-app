@@ -417,6 +417,10 @@ const OutreachThread = ({ contactId, apiFetch, showToast, onClose, onChanged, ca
   const [draft, setDraft] = React.useState('');
   const [email, setEmail] = React.useState('');
   const [notes, setNotes] = React.useState('');
+  // v1.174.1 — Pete, 12/4: someone who texted in first had only a number ("Unknown sender") and
+  // there was nowhere to type a name. Saved on blur, like Notes.
+  const [firstName, setFirstName] = React.useState('');
+  const [lastName, setLastName] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const endRef = React.useRef(null);
   const draftRef = React.useRef(null);
@@ -560,7 +564,7 @@ const OutreachThread = ({ contactId, apiFetch, showToast, onClose, onChanged, ca
       if (res?.ok) {
         const d = await res.json();
         setData(d);
-        if (first) { setEmail(d.contact.email || ''); setNotes(d.contact.notes || ''); }
+        if (first) { setEmail(d.contact.email || ''); setNotes(d.contact.notes || ''); setFirstName(d.contact.first_name || ''); setLastName(d.contact.last_name || ''); }
       } else if (first) {
         showToast(await outErr(res, 'Failed to load the conversation'), 'error');
       }
@@ -584,6 +588,13 @@ const OutreachThread = ({ contactId, apiFetch, showToast, onClose, onChanged, ca
   }, [draft]);
 
   const c = data?.contact;
+  // A name the server filled from her account after this thread opened (e.g. the invite just
+  // matched an existing sign-up) shows up in empty boxes; a box Pete is typing in is left alone.
+  React.useEffect(() => {
+    if (!c) return;
+    if (!firstName && c.first_name) setFirstName(c.first_name);
+    if (!lastName && c.last_name) setLastName(c.last_name);
+  }, [c && c.first_name, c && c.last_name]);
   const optedOut = c && (c.status === 'opted_out' || c.opted_out_at);
   // v1.135.3 — a blocked number (Pete blocked it, or it was a machine-sent text like a sign-in
   // code): no texting, no calling, no OK to record, until it's unblocked.
@@ -758,6 +769,12 @@ const OutreachThread = ({ contactId, apiFetch, showToast, onClose, onChanged, ca
                   </div>
                 </div>
               )}
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input style={{ ...field, minWidth: 0, flex: 1 }} placeholder="First name" autoComplete="off" value={firstName} onChange={(e) => setFirstName(e.target.value)}
+                  onBlur={() => firstName.trim() !== (c.first_name || '') && patch({ first_name: firstName }, 'Name saved')} />
+                <input style={{ ...field, minWidth: 0, flex: 1 }} placeholder="Last name" autoComplete="off" value={lastName} onChange={(e) => setLastName(e.target.value)}
+                  onBlur={() => lastName.trim() !== (c.last_name || '') && patch({ last_name: lastName }, 'Name saved')} />
+              </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <input style={{ ...field, minWidth: 0 }} type="email" placeholder="Email address" value={email} onChange={(e) => setEmail(e.target.value)} />
                 <button style={{ ...primary, whiteSpace: 'nowrap', flexShrink: 0 }} disabled={busy || !email.trim()} onClick={invite}>{c.invite_id ? 'Resend invite' : 'Send invite'}</button>

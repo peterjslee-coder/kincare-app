@@ -41,6 +41,29 @@ const JOINED_SQL = `(
    ORDER BY u.created_at ASC LIMIT 1
 )`;
 
+// v1.174.1 — Pete, 12/4: "it has their phone number, but it keeps saying unknown sender. I would
+// like the information from the sign-up to populate if it matches the email address." Once a
+// contact matches an account (JOINED_SQL: email, or the last 10 digits of the phone), copy the
+// account's name — and its email, if the contact has none — onto the contact. Blanks only: a name
+// Pete typed is never overwritten. Stored, not just displayed, so the push titles, the greeting
+// ({first}) and the invite all use it too. Never throws — a failed fill must not blank the inbox.
+async function fillFromAccount(db, contactId = null) {
+  try {
+    await db.prepare(`
+      UPDATE outreach_contacts c
+         SET first_name = CASE WHEN COALESCE(TRIM(c.first_name), '') = '' AND COALESCE(TRIM(c.last_name), '') = '' THEN NULLIF(TRIM(acct.first_name), '') ELSE c.first_name END,
+             last_name  = CASE WHEN COALESCE(TRIM(c.first_name), '') = '' AND COALESCE(TRIM(c.last_name), '') = '' THEN NULLIF(TRIM(acct.last_name), '') ELSE c.last_name END,
+             email      = COALESCE(NULLIF(TRIM(c.email), ''), LOWER(acct.email)),
+             updated_at = NOW()
+        FROM users acct
+       WHERE acct.id = ${JOINED_SQL}
+         AND ( (COALESCE(TRIM(c.first_name), '') = '' AND COALESCE(TRIM(c.last_name), '') = '' AND COALESCE(TRIM(acct.first_name), '') <> '')
+            OR COALESCE(TRIM(c.email), '') = '' )
+         ${contactId ? "AND c.id = ?" : ""}
+    `).run(...(contactId ? [contactId] : []));
+  } catch (e) { captureException(e, { where: "outreach: fill from account" }); }
+}
+
 async function loadContact(db, id) {
   return db.prepare(`SELECT c.*, ${JOINED_SQL} AS joined_user_id FROM outreach_contacts c WHERE c.id = ?`).get(id);
 }
@@ -161,6 +184,7 @@ let introRun = null; // { total, sent, failed, startedAt } while a batch is goin
 adminRouter.get("/", async (req, res) => {
   try {
     const db = await getDb();
+    await fillFromAccount(db);
     const rows = await db.prepare(`
       SELECT c.*, ${JOINED_SQL} AS joined_user_id,
              (SELECT m.body FROM outreach_messages m WHERE m.contact_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS last_body,
@@ -308,6 +332,7 @@ adminRouter.post("/send-intro", async (req, res) => {
 adminRouter.get("/:id/messages", async (req, res) => {
   try {
     const db = await getDb();
+    await fillFromAccount(db, req.params.id);
     const contact = await loadContact(db, req.params.id);
     if (!contact) return res.status(404).json({ error: "Not found" });
     const messages = await db.prepare(`

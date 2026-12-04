@@ -688,6 +688,9 @@ const App = () => {
       const focus = p.get('focus'); if (focus) window.__pendingFocus = focus;
       const team = p.get('careTeamId'); if (team) window.__pendingTeam = team;
       const conv = p.get('conversation'); if (conv) { window.__pendingConversation = conv; window.__pendingPage = 'messages'; return 'messages'; }
+      // v1.174.1 — the outreach push's cold URL carries adminTab (+ unlock=1 for the passkey
+      // sheet). Parked here because the query string is stripped before AdminPanel can read it.
+      const adminTab = p.get('adminTab'); if (adminTab) { window.__pendingAdminTab = adminTab; if (p.get('unlock') === '1') window.__pendingAdminUnlock = true; }
       const page = p.get('page'); if (page) { window.__pendingPage = page; return page; }
     } catch {}
     return 'dashboard';
@@ -932,6 +935,14 @@ const App = () => {
         target = 'messages';
       } else if (t === 'admin_setting_change') {
         target = 'dashboard';
+      } else if (t === 'outreach_reply') {
+        // v1.174.1 — Pete, 12/4: tapping an outreach reply "opens the app" and nothing else —
+        // no branch, no `page`, so target stayed null. Now: passkey, then Admin → Outreach.
+        // AdminPanel reads both flags on mount (cold) or on inplace:admin-unlock (already open).
+        window.__pendingAdminTab = 'outreach';
+        window.__pendingAdminUnlock = true;
+        setTimeout(() => window.dispatchEvent(new Event('inplace:admin-unlock')), 0);
+        target = 'admin';
       } else if (d.page) {
         // Generic deep-link (e.g. team_note / observation_attention → care-profile)
         target = d.page;
@@ -964,6 +975,15 @@ const App = () => {
         }
       }, 200);
     };
+  }, []);
+  // v1.174.1 — a native tap that arrived before the router above existed (cold start) was parked
+  // by utils.js; route it now instead of losing it. Declared after the router's effect, so it runs
+  // after it.
+  useEffect(() => {
+    if (!window.__pendingPushTap || !window.__handlePushNavigate) return;
+    const parked = window.__pendingPushTap;
+    window.__pendingPushTap = null;
+    window.__handlePushNavigate(parked);
   }, []);
 
   // v1.98.5/.6 — Apply a stashed cold-start deep link AFTER the app is ready.

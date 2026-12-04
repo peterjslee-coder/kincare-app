@@ -1644,7 +1644,12 @@ const ensureNativePushListeners = window.ensureNativePushListeners = (PushNotifi
       }
       // v1.97.0 — central router: same deep-link handling as web push and the in-app list
       if (window.__handlePushNavigate) window.__handlePushNavigate(data || {});
-      else if (data?.page) window.__navigateTo?.(data.page);
+      else {
+        // v1.174.1 — cold start: the router isn't installed yet. Park the tap; app.js replays it
+        // the moment the router exists (types with no `page`, like outreach_reply, were lost here).
+        window.__pendingPushTap = data || {};
+        if (data?.page) window.__navigateTo?.(data.page);
+      }
     });
   })();
   return _nativePush.ready;
