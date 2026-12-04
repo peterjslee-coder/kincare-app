@@ -9,7 +9,7 @@ Hand-written sections (§3 "Where is…") are preserved across regeneration; edi
 
 Structure at last generation: 695 HTTP routes across 72 mounts ·
 132 `CREATE TABLE` statements · 17 background jobs · 47 socket events
-(18 with no client listener) · 78 push event types · 67 `window.__*` globals.
+(18 with no client listener) · 78 push event types · 70 `window.__*` globals.
 
 ---
 
@@ -361,7 +361,7 @@ State travels through `window`, not props. This table is the registry.
 | `window.__documentsTab` | Dashboard.js | 6 |
 | `window.__findWorkTab` | CaretakerHub.js | 4 |
 | `window.__flushUiPrefs` | uiPrefs.js | 1 |
-| `window.__handlePushNavigate` | app.js | 12 |
+| `window.__handlePushNavigate` | app.js | 14 |
 | `window.__hasActiveSession` | app.js | 6 |
 | `window.__inplaceSubPage` | AdminPanel.js | 6 |
 | `window.__isAdmin` | app.js | 1 |
@@ -370,13 +370,15 @@ State travels through `window`, not props. This table is the registry.
 | `window.__modalBackHandler` | app.js, AdminOutreach.js | 10 |
 | `window.__nativePush` | utils.js | 2 |
 | `window.__navHistory` | app.js | 3 |
-| `window.__navigateTo` | app.js, Caregivers.js | 63 |
+| `window.__navigateTo` | app.js, Caregivers.js | 64 |
 | `window.__openConversationId` | Messages.js, utils.js | 5 |
 | `window.__openEditRequest` | app.js | 7 |
 | `window.__openQuickAdd` | QuickAdd.js | 7 |
 | `window.__openRequestCareModal` | app.js, AttentionCard.js, CareToolsSheet.js | 23 |
 | `window.__openTaskCreate` | — | 1 |
 | `window.__originalSearch` | app.js | 4 |
+| `window.__pendingAdminTab` | app.js, AdminPanel.js | 9 |
+| `window.__pendingAdminUnlock` | app.js, AdminPanel.js | 6 |
 | `window.__pendingCall` | app.js, Messages.js, RecipientPhone.js | 25 |
 | `window.__pendingConversation` | app.js, CheckinOverdueSheet.js, QuickAdd.js | 8 |
 | `window.__pendingFocus` | app.js, AttentionCard.js, CancelFeeSheet.js | 59 |
@@ -385,6 +387,7 @@ State travels through `window`, not props. This table is the registry.
 | `window.__pendingNoteDraft` | CareProfile.js, Messages.js | 3 |
 | `window.__pendingNoteRecipientId` | app.js, CareProfile.js, LovedOneGuide.js | 9 |
 | `window.__pendingPage` | app.js | 10 |
+| `window.__pendingPushTap` | app.js, utils.js | 4 |
 | `window.__pendingScheduleDate` | ActivityFeed.js | 7 |
 | `window.__pendingTeam` | app.js | 5 |
 | `window.__postOnboarding` | app.js | 4 |
