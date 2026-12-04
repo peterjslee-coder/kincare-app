@@ -2143,6 +2143,14 @@ const MyAccount = window.MyAccount = ({ setCurrentUser, onNavigate }) => {
         <div>
           {/* Rates have been moved to the Find Work page */}
 
+          {/* v1.173.0 — Where your money is: each visit, and each bank deposit, live from Stripe */}
+          {typeof PayTrail !== 'undefined' && (
+            <div className="card">
+              <div className="card-header">Where your money is</div>
+              <PayTrail audience="caregiver" />
+            </div>
+          )}
+
           {/* Stripe Connect Card */}
           <div className="card">
             <div className="card-header">Stripe Connect</div>

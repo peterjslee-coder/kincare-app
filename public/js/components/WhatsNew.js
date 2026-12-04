@@ -25,6 +25,20 @@ const wnHead = { fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', te
 const wnPill = (bg, fg) => ({ padding: '4px 10px', borderRadius: 8, background: bg, color: fg, fontSize: 11, fontWeight: 700 });
 
 const WN_PREVIEWS = {
+  // v1.173.0 — each visit's pay and where it is (made-up names and amounts)
+  payTrail: () => (
+    <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 12.5 }}>
+      <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 8 }}>Where your money is</div>
+      {[['Nov 14 \u00b7 Jane', '$96.00', 'In your bank \u00b7 Nov 20', 'var(--color-success)'],
+        ['Nov 18 \u00b7 Jane', '$120.00', 'On the way \u00b7 arrives Nov 24', 'var(--color-info)']].map(([d, a, st, c]) => (
+        <div key={d} style={{ display: 'flex', gap: 8, alignItems: 'baseline', marginBottom: 4, color: 'var(--text-primary)' }}>
+          <span style={{ minWidth: 92 }}>{d}</span>
+          <b style={{ minWidth: 56 }}>{a}</b>
+          <span style={{ color: c, fontWeight: 700 }}>{st}</span>
+        </div>
+      ))}
+    </div>
+  ),
   // v1.172.0 — taking a wrong time out of a night (made-up times)
   hubNightsCorrect: () => (
     <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 12.5 }}>

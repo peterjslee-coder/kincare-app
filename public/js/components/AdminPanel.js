@@ -7579,6 +7579,14 @@ const AdminPanel = window.AdminPanel = ({ currentUser }) => {
                   </div>
                 </div>
 
+                {/* v1.173.0 — Pay trail: each visit's money, sent → on the way → in her bank */}
+                {userDrawer.caregiverProfile && userDrawer.user && typeof PayTrail !== 'undefined' && (
+                  <div style={{ marginBottom: 22 }}>
+                    <h4 style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-secondary)', marginBottom: 8, paddingBottom: 6, borderBottom: '1px solid var(--border-color)' }}>Pay — from Stripe</h4>
+                    <PayTrail key={userDrawer.user.id} userId={userDrawer.user.id} audience="admin" />
+                  </div>
+                )}
+
                 {/* v1.111.0 — Service fee (special rate) — families only */}
                 {userDrawer.user && (userDrawer.user.role === 'family' || userDrawer.user.special_fee_percent != null) && (
                   <div style={{ marginBottom: 22 }}>

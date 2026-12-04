@@ -31,6 +31,22 @@ const WINDOW_DAYS = 45;
 
 const ENTRIES = [
   {
+    id: "pay-trail-caregiver",
+    version: "1.173.0",
+    date: "2026-12-04",
+    audience: ["caregiver"],
+    title: "See where each visit's pay is",
+    body: "Your Payments tab now shows every visit's pay and where it is right now: sent to your Stripe account, on the way to your bank, or in your bank and on what date. Stripe often puts several visits into one bank deposit, so the deposits are listed too.",
+    howTo: [
+      "Open Account, then Payments",
+      "Look under \"Where your money is\" for each visit",
+      "Check \"Bank deposits\" to see which day money reached your bank",
+    ],
+    examples: ["Was Tuesday's visit paid yet?", "Why did four visits come in as one deposit?"],
+    preview: "payTrail",
+    action: { label: "Show me", page: "account" },
+  },
+  {
     id: "hub-nights-correct",
     version: "1.172.0",
     date: "2026-12-03",

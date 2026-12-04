@@ -1353,6 +1353,28 @@ router.get("/session/:sessionId", async (req, res) => {
   });
 });
 
+// ─── v1.173.0 — GET /api/payments/pay-trail ───
+// The caregiver's own view of where each visit's money is: sent to her Stripe account, on
+// the way to her bank, or in her bank on a date. Same function the admin drawer uses, so
+// Pete and the caregiver always see one answer. Asked of Stripe live, cached a minute per
+// person so a phone pulling-to-refresh can't fan out a dozen Stripe calls a second.
+const _payTrailCache = new Map(); // userId → { at, body }
+router.get("/pay-trail", requireRole("caregiver"), async (req, res) => {
+  try {
+    const hit = _payTrailCache.get(req.user.id);
+    if (hit && Date.now() - hit.at < 60_000) return res.json(hit.body);
+    const db = await getDb();
+    const { payTrailForUser } = require("../utils/caregiverPayTrail");
+    const body = await payTrailForUser(db, getStripe, req.user.id, { audience: "caregiver" });
+    if (!body) return res.status(404).json({ error: "Not found" });
+    _payTrailCache.set(req.user.id, { at: Date.now(), body });
+    res.json(body);
+  } catch (err) {
+    captureException(err, { where: "GET /api/payments/pay-trail" });
+    res.status(502).json({ error: "Couldn't reach Stripe right now. Try again in a minute." });
+  }
+});
+
 // ─── GET /api/payments/earnings ───
 // Caregiver earnings summary (session payments + manual payments)
 router.get("/earnings", requireRole("caregiver"), async (req, res) => {
