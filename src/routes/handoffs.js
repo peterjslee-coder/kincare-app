@@ -11,7 +11,12 @@ const { authenticate } = require("../middleware/auth");
 const { blockWhileImpersonating } = require("../middleware/noImpersonation");
 const { sessionAccess, recipientAccess } = require("../utils/access");
 const { isTeamOrOwner } = require("../utils/noteVisibility");
-const { nextVisitAfter, buildSnapshot, CONDITIONS, CONDITION_LABELS } = require("../utils/handoff");
+const multer = require("multer");
+const { nextVisitAfter, buildSnapshot, CONDITIONS, CONDITION_LABELS, HANDOFF_WRITE_WINDOW_MIN } = require("../utils/handoff");
+const transcription = require("../utils/transcription"); // module ref, so tests can stand in for the vendor
+const { TranscriptionError } = transcription;
+const { captureException } = require("../utils/sentry");
+const WRITE = { windowMin: HANDOFF_WRITE_WINDOW_MIN };
 
 const router = express.Router();
 router.use(authenticate);
@@ -77,9 +82,10 @@ router.get("/session/:sessionId", async (req, res) => {
     if (outgoing && (family || outgoing.from_user_id === req.user.id)) out.outgoing = shape(outgoing, { you: outgoing.from_user_id === req.user.id ? "from" : null });
 
     if (acc.isCaregiver && ["confirmed", "in_progress", "completed"].includes(s.status)) {
-      const next = await nextVisitAfter(db, s);
+      const next = await nextVisitAfter(db, s, WRITE);
       if (next) {
-        out.next = { sessionId: next.sessionId, firstName: next.caregiverFirstName, date: next.date, time: next.time };
+        // `soon` = inside the hour, the only case the app asks unprompted (Check Out, the push).
+        out.next = { sessionId: next.sessionId, firstName: next.caregiverFirstName, date: next.date, time: next.time, soon: next.soon };
         if (!outgoing) {
           const cr = await db.prepare("SELECT timezone FROM care_recipients WHERE id = ?").get(s.care_recipient_id);
           out.snapshot = await buildSnapshot(db, s, cr?.timezone);
@@ -103,8 +109,8 @@ router.post("/session/:sessionId", blockWhileImpersonating("write a hand-off"), 
     if (!["in_progress", "completed"].includes(s.status)) {
       return res.status(400).json({ error: "A hand-off is written during or right after your visit" });
     }
-    const next = await nextVisitAfter(db, s);
-    if (!next) return res.status(400).json({ error: "No one else is coming right after this visit" });
+    const next = await nextVisitAfter(db, s, WRITE);
+    if (!next) return res.status(400).json({ error: "No other caregiver is booked for the next day yet" });
 
     const skip = !!(req.body && req.body.skip);
     const condition = req.body && CONDITIONS.includes(req.body.condition) ? req.body.condition : null;
@@ -153,6 +159,53 @@ router.post("/session/:sessionId", blockWhileImpersonating("write a hand-off"), 
   } catch (err) {
     console.error("Hand-off write error:", err);
     res.status(500).json({ error: "Could not save the hand-off" });
+  }
+});
+
+// ─── POST /api/handoffs/session/:sessionId/transcribe — say it instead of typing it ───
+//
+// v1.175.0 — Pete, 12/4: "Add voice text notes to handoff care." Same rule as the appointment
+// recorder (src/utils/transcription.js): THE AUDIO IS NEVER WRITTEN — memoryStorage, straight
+// to the transcriber, out of scope. This route only returns the words; nothing is saved until
+// she reads them in the note box and taps Send, so a bad transcription is hers to fix first.
+const HANDOFF_AUDIO_BYTES = 8 * 1024 * 1024; // ~20 minutes at 48 kbps — a hand-off is a minute or two
+const uploadHandoffAudio = multer({ storage: multer.memoryStorage(), limits: { fileSize: HANDOFF_AUDIO_BYTES, files: 1 } });
+
+// The caregiver on this visit, checked BEFORE multer buffers anything.
+async function mayDictate(req, res, next) {
+  try {
+    const db = await getDb();
+    const acc = await sessionAccess(db, req.params.sessionId, req.user.id);
+    if (!acc || !acc.isCaregiver) return res.status(404).json({ error: "Not found" });
+    return next();
+  } catch (err) {
+    captureException(err, { where: "handoffs: dictate gate" });
+    return res.status(500).json({ error: "Could not start the recording" });
+  }
+}
+
+router.post("/session/:sessionId/transcribe", blockWhileImpersonating("dictate a hand-off"), mayDictate, (req, res, next) => {
+  uploadHandoffAudio.single("audio")(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "That recording is too long \u2014 keep a hand-off to a few minutes." });
+    return res.status(400).json({ error: "The recording didn\u2019t upload. Try again." });
+  });
+}, async (req, res) => {
+  try {
+    const f = req.file;
+    if (!f || !f.buffer || !f.buffer.length) return res.status(400).json({ error: "No audio received." });
+    let text;
+    try {
+      ({ text } = await transcription.transcribeAudio(f.buffer, f.mimetype, f.originalname || "handoff.webm"));
+    } catch (e) {
+      // Only our own error type is safe to show; anything else could carry what was said.
+      if (e instanceof TranscriptionError) return res.status(e.status || 502).json({ error: e.message });
+      throw e;
+    }
+    res.json({ text: String(text || "").slice(0, NOTE_MAX) });
+  } catch (err) {
+    captureException(err, { where: "handoffs: transcribe" });
+    res.status(500).json({ error: "Could not turn that into text" });
   }
 });
 

@@ -92,13 +92,42 @@ test("Skip is recorded for the family, never shown to the next caregiver, and a 
   expect(again.body.alreadySent).toBe(true);
 });
 
-test("no hand-off when nobody comes within the hour, or it's the same caregiver", async () => {
+// v1.175.0 — Pete, 12/4: "Tina says she can't pass notes off to the next caregiver." The hour
+// now only decides when the app ASKS (the push poller, nextVisitAfter's default); she may WRITE
+// a hand-off for whoever is booked after her within a day.
+test("later the same day: she can write one; the app only ASKS inside the hour", async () => {
   const out = await session("tina", "09:00", 8, "in_progress");
-  await session("faith", "18:30", 2);          // 90 minutes after the end
-  await session("tina", "17:00", 2);           // herself
+  const inn = await session("faith", "18:30", 2);          // 90 minutes after the end
+  await session("tina", "17:00", 2);                        // herself — never
+  const g = await get(tina.token, out);
+  expect(g.body.next).toMatchObject({ sessionId: inn, firstName: "Mia", soon: false });
+  const w = await post(tina.token, out, { note: "Ate a big lunch." });
+  expect(w.status).toBe(200);
+  expect(w.body.handoff).toMatchObject({ toSessionId: inn, note: "Ate a big lunch." });
+  // The poller's rule is untouched: nothing inside the hour, so no push.
+  const row = await db.prepare("SELECT * FROM care_sessions WHERE id = ?").get(out);
+  expect(await nextVisitAfter(db, row)).toBeNull();
+});
+
+test("the next morning counts; two days out, or only herself, does not", async () => {
+  const tomorrow = new Date(Date.UTC(...TODAY.split("-").map((n, i) => (i === 1 ? Number(n) - 1 : Number(n))), 12) + 86400000).toISOString().slice(0, 10);
+  const out = await session("tina", "09:00", 8, "in_progress");
+  const inn = await session("faith", "08:00", 4, "confirmed", tomorrow);
+  expect((await get(tina.token, out)).body.next).toMatchObject({ sessionId: inn, soon: false });
+
+  await db.prepare("DELETE FROM care_sessions WHERE id = ?").run(inn);
+  await session("tina", "08:00", 4, "confirmed", tomorrow);  // herself
   const g = await get(tina.token, out);
   expect(g.body.next).toBeNull();
-  expect((await post(tina.token, out, { note: "x" })).status).toBe(400);
+  const bad = await post(tina.token, out, { note: "x" });
+  expect(bad.status).toBe(400);
+  expect(bad.body.error).toMatch(/booked/);
+});
+
+test("inside the hour is still flagged soon (Check Out and the push ask)", async () => {
+  const out = await session("tina", "09:00", 8, "in_progress");
+  await session("faith", "17:00", 3);
+  expect((await get(tina.token, out)).body.next.soon).toBe(true);
 });
 
 test("overlaps and overnight count", async () => {
@@ -117,4 +146,41 @@ test("promptDue: from fifteen minutes before the scheduled end", () => {
   expect(promptDue(s, tz, at("16:44"))).toBe(false);
   expect(promptDue(s, tz, at("16:45"))).toBe(true);
   expect(promptDue(s, tz, at("17:30"))).toBe(true);
+});
+
+// v1.175.0 — Pete, 12/4: "Add voice text notes to handoff care." The words come back to the
+// sheet to check; the audio is never stored; only the caregiver on the visit may send it.
+describe("speak the hand-off note", () => {
+  const transcription = require("../../src/utils/transcription");
+  let spy;
+  beforeEach(() => { spy = jest.spyOn(transcription, "transcribeAudio").mockResolvedValue({ text: "Mom is napping. Pills at six.", speakers: 1 }); });
+  afterEach(() => spy.mockRestore());
+  const say = (token, id) => h.request.post(`/api/handoffs/session/${id}/transcribe`).set(h.auth(token))
+    .attach("audio", Buffer.from("fake-audio-bytes"), { filename: "handoff.webm", contentType: "audio/webm" });
+
+  test("the caregiver gets her words back, and nothing is saved", async () => {
+    const out = await session("tina", "09:00", 8, "in_progress");
+    await session("faith", "17:00", 3);
+    const r = await say(tina.token, out);
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ text: "Mom is napping. Pills at six." });
+    expect(spy).toHaveBeenCalledTimes(1);
+    const n = await db.prepare("SELECT COUNT(*)::int AS n FROM visit_handoffs").get();
+    expect(n.n).toBe(0);
+  });
+
+  test("nobody else on the team may use it, and the audio never reaches the transcriber", async () => {
+    const out = await session("tina", "09:00", 8, "in_progress");
+    expect((await say(other.token, out)).status).toBe(404);
+    expect((await say(fam.token, out)).status).toBe(404);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  test("the transcriber's own words of failure reach her; nothing else does", async () => {
+    const out = await session("tina", "09:00", 8, "in_progress");
+    spy.mockRejectedValueOnce(new transcription.TranscriptionError("Nothing was said in that recording.", 422));
+    const r = await say(tina.token, out);
+    expect(r.status).toBe(422);
+    expect(r.body.error).toMatch(/Nothing was said/);
+  });
 });

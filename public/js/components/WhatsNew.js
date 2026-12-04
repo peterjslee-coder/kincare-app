@@ -848,6 +848,17 @@ const WN_PREVIEWS = {
     </div>
   ),
   // v1.154.0 — the hand-off note from one caregiver to the next
+  // v1.175.0 — speak the hand-off note
+  handoffSpeak: () => (
+    <div>
+      <div style={{ ...wnCard, border: '1.5px solid var(--role-color)' }}>
+        <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.4, color: 'var(--text-secondary)' }}>ANYTHING SAM SHOULD KNOW?</div>
+        <div style={{ fontSize: 11, color: 'var(--text-primary)', marginTop: 5, padding: '6px 7px', borderRadius: 6, border: '1px solid var(--border-light)' }}>Mom had a big lunch and is napping. Evening pills are still due.</div>
+        <div style={{ marginTop: 6, textAlign: 'center', fontSize: 11, fontWeight: 700, padding: '6px 0', borderRadius: 7, border: '1.5px solid var(--role-color)', background: 'var(--bg-teal-light)', color: 'var(--text-primary)' }}>{'🎤'}  Speak your note</div>
+        <div style={{ marginTop: 6, textAlign: 'center', fontSize: 11, fontWeight: 700, padding: '6px 0', borderRadius: 7, background: 'var(--role-color)', color: 'var(--text-on-primary)' }}>Send to Sam</div>
+      </div>
+    </div>
+  ),
   handoffNote: () => (
     <div>
       <div style={{ ...wnCard, border: '1.5px solid var(--role-color)' }}>

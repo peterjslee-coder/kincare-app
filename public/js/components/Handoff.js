@@ -44,6 +44,90 @@ function HandoffSnapshot({ snapshot }) {
   );
 }
 
+// v1.175.0 — Pete, 12/4: "Add voice text notes to handoff care." Tap, talk, tap again: the
+// words land in the note box to read and fix before Send. The audio goes to the server for
+// transcription and is never stored (src/routes/handoffs.js). MediaRecorder rather than the
+// browser's speech API, which Android's in-app browser doesn't have — Kay is on Android.
+function HandoffDictate({ sessionId, onText, disabled }) {
+  const [state, setState] = React.useState('idle'); // idle | recording | working
+  const [secs, setSecs] = React.useState(0);
+  const recRef = React.useRef(null);
+  const streamRef = React.useRef(null);
+  const chunksRef = React.useRef([]);
+  const tickRef = React.useRef(null);
+  const release = () => {
+    if (tickRef.current) { clearInterval(tickRef.current); tickRef.current = null; }
+    try { (streamRef.current?.getTracks() || []).forEach((t) => t.stop()); } catch (e) { /* already stopped */ }
+    streamRef.current = null;
+  };
+  React.useEffect(() => () => { try { recRef.current?.state === 'recording' && recRef.current.stop(); } catch (e) {} release(); }, []);
+
+  const upload = async (blob, mime) => {
+    setState('working');
+    try {
+      const ext = mime.includes('mp4') ? 'mp4' : mime.includes('ogg') ? 'ogg' : 'webm';
+      const form = new FormData();
+      const name = `handoff.${ext}`;
+      form.append('audio', await uploadSafeFile(blob, name), name);
+      const r = await apiFetch(`/api/handoffs/session/${sessionId}/transcribe`, { method: 'POST', body: form, timeoutMs: 180000 });
+      const d = await r?.json?.().catch(() => ({}));
+      if (r?.ok && d?.text) onText(d.text);
+      else showToast(d?.error || 'Could not turn that into text. You can type it instead.', 'error');
+    } catch (e) { showToast('Could not reach the server \u2014 you can type it instead.', 'error'); }
+    setState('idle');
+  };
+
+  const start = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showToast('This phone can\u2019t record here \u2014 tap the microphone on your keyboard instead.', 'error');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+      let rec;
+      try { rec = new MediaRecorder(stream, { audioBitsPerSecond: 48000 }); } catch (e) { rec = new MediaRecorder(stream); }
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunksRef.current.push(e.data); };
+      rec.onstop = () => {
+        const mime = rec.mimeType || 'audio/webm';
+        const blob = new Blob(chunksRef.current, { type: mime });
+        release();
+        if (blob.size) upload(blob, mime);
+        else { setState('idle'); showToast('Nothing was recorded \u2014 try again.', 'error'); }
+      };
+      recRef.current = rec;
+      rec.start(1000);
+      setSecs(0);
+      const t0 = Date.now();
+      tickRef.current = setInterval(() => setSecs(Math.floor((Date.now() - t0) / 1000)), 500);
+      setState('recording');
+    } catch (err) {
+      release();
+      showToast(err?.name === 'NotAllowedError'
+        ? 'Microphone access is off for InPlace \u2014 you can type the note instead.'
+        : 'Couldn\u2019t start recording.', 'error');
+    }
+  };
+  const stop = () => { try { recRef.current?.stop(); } catch (e) { release(); setState('idle'); } };
+
+  const recording = state === 'recording';
+  const working = state === 'working';
+  return (
+    <button type="button" data-testid="handoff-dictate" disabled={disabled || working}
+      onClick={recording ? stop : start}
+      aria-label={recording ? 'Stop recording' : 'Speak your note'}
+      style={{ width: '100%', minHeight: 48, marginTop: 8, borderRadius: 12, cursor: working ? 'wait' : 'pointer',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, fontSize: 15, fontWeight: 700,
+        border: recording ? '2px solid var(--color-error)' : '1.5px solid var(--role-color)',
+        background: recording ? 'var(--color-error-bg)' : 'var(--bg-teal-light)', color: 'var(--text-primary)' }}>
+      {working ? 'Turning it into text\u2026'
+        : recording ? `\u25A0  Stop (${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')})`
+        : '\uD83C\uDFA4  Speak your note'}
+    </button>
+  );
+}
+
 function HandoffSheet({ sessionId, timezone, onDone, onClose, checkingOut }) {
   const [data, setData] = React.useState(null);
   const [condition, setCondition] = React.useState(null);
@@ -98,7 +182,12 @@ function HandoffSheet({ sessionId, timezone, onDone, onClose, checkingOut }) {
         {!data && <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary)' }}>Loading{'…'}</div>}
         {data?.error && <div style={{ padding: 12, color: 'var(--text-secondary)' }}>Could not load the hand-off. You can still check out.</div>}
 
-        {data && !data.error && (
+        {data && !data.error && !data.next && (
+          <div style={{ padding: 12, fontSize: 14.5, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+            No other caregiver is booked after you in the next day, so there's no one to hand off to yet. Anything the family should know can go in a care note.
+          </div>
+        )}
+        {data && !data.error && data.next && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ padding: '12px 14px', borderRadius: 12, background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
               <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: 0.4, color: 'var(--text-secondary)' }}>RIGHT NOW</div>
@@ -125,9 +214,11 @@ function HandoffSheet({ sessionId, timezone, onDone, onClose, checkingOut }) {
             <div style={{ padding: '12px 14px', borderRadius: 12, background: 'var(--bg-card)', border: '2px solid var(--role-color)' }}>
               <label htmlFor="handoff-note" style={{ display: 'block', fontSize: 12, fontWeight: 700, letterSpacing: 0.4, color: 'var(--text-secondary)' }}>ANYTHING {nextName.toUpperCase()} SHOULD KNOW?</label>
               <textarea id="handoff-note" value={note} onChange={(e) => setNote(e.target.value)} rows={4} maxLength={2000}
-                placeholder="Tap the microphone on your keyboard to speak it"
+                placeholder="Type it, or tap Speak your note"
                 style={{ width: '100%', boxSizing: 'border-box', marginTop: 6, padding: 10, borderRadius: 8, fontSize: 15, lineHeight: 1.45,
                   border: '1px solid var(--border-color)', background: 'var(--bg-surface)', color: 'var(--text-primary)', resize: 'vertical' }} />
+              <HandoffDictate sessionId={sessionId} disabled={saving}
+                onText={(t) => setNote((prev) => (prev.trim() ? prev.trimEnd() + '\n' + t : t).slice(0, 2000))} />
             </div>
 
             <button type="button" disabled={!canSend || saving} onClick={() => send(false)}
