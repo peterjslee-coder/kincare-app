@@ -7,7 +7,7 @@ build red.
 
 Hand-written sections (§3 "Where is…") are preserved across regeneration; edit those freely.
 
-Structure at last generation: 695 HTTP routes across 72 mounts ·
+Structure at last generation: 696 HTTP routes across 72 mounts ·
 132 `CREATE TABLE` statements · 17 background jobs · 47 socket events
 (18 with no client listener) · 78 push event types · 70 `window.__*` globals.
 
@@ -73,7 +73,7 @@ JSX is *not* compiled in the browser; Babel-standalone is not loaded. Editing an
 | `/api/family-visits` | `src/routes/familyVisits.js` | 5 |  |
 | `/api/feedback` | `src/routes/feedback.js` | 6 |  |
 | `/api/geocode` | `src/routes/geocode.js` | 2 |  |
-| `/api/handoffs` | `src/routes/handoffs.js` | 3 |  |
+| `/api/handoffs` | `src/routes/handoffs.js` | 4 |  |
 | `/api/help` | `src/routes/help.js` | 5 |  |
 | `/api/interviews` | `src/routes/interviews.js` | 10 |  |
 | `/api/ipai` | `src/routes/ipaiChat.js` | 2 |  |

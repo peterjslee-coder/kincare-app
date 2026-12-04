@@ -786,6 +786,22 @@ async function caregiverDashboard(db, userId, res) {
 
   const feePercentCg = await getPlatformFeePercent(db);
 
+  // v1.175.0 — who her hand-off would go to, for each visit she is on now. Tina, via Pete 12/4:
+  // she "can't pass notes off to the next caregiver" — the card only offered a hand-off after
+  // the 15-minute push, which fires only when the next visit starts within the hour. Now the
+  // card offers it for the whole visit whenever someone is booked after her within a day.
+  const handoffNextFor = {};
+  {
+    const { nextVisitAfter, HANDOFF_WRITE_WINDOW_MIN } = require("../utils/handoff");
+    for (const s of upcoming) {
+      if (s.status !== "in_progress" || s.outgoing_handoff_id) continue;
+      try {
+        const n = await nextVisitAfter(db, s, { windowMin: HANDOFF_WRITE_WINDOW_MIN });
+        if (n) handoffNextFor[s.id] = n.caregiverFirstName || "the next caregiver";
+      } catch (e) { /* the card simply doesn't offer it */ }
+    }
+  }
+
   // Families this caregiver holds an active admin vouch for (v1.64.0)
   const vouchedFamilyIds = new Set(
     (await db.prepare("SELECT family_user_id FROM bg_admin_vouches WHERE caregiver_user_id = ? AND revoked_at IS NULL").all(userId))
@@ -960,6 +976,7 @@ async function caregiverDashboard(db, userId, res) {
           : null,
         handoffAsked: !!s.handoff_prompt_sent_at,
         handoffWritten: !!s.outgoing_handoff_id,
+        handoffNextName: handoffNextFor[s.id] || null, // v1.175.0
         // v1.106.41 — see src/utils/visitBreaks.js for the rule these numbers come from.
         onBreak: Number(s.open_breaks || 0) > 0,
         breakStartedAt: s.break_started_at || null,

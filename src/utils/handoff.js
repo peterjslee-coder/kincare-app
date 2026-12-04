@@ -14,6 +14,11 @@ const BookingRank = require("../../public/js/bookingRank");
 const { getNowInZone, buildDateTimeInZone } = require("./timezone");
 
 const HANDOFF_WINDOW_MIN = 60;   // the next visit starts no later than this after the end
+// v1.175.0 — Pete, 12/4: "Tina says she can't pass notes off to the next caregiver." The hour
+// was the only door: a caregiver whose relief came later that day, or the next morning, had no
+// way to write one at all. The hour still decides when the app ASKS (the 15-minute push and the
+// question at Check Out); she may WRITE one for the next caregiver booked within a day.
+const HANDOFF_WRITE_WINDOW_MIN = 24 * 60;
 const PROMPT_BEFORE_END_MIN = 15;
 const CONDITIONS = ["napping", "calm", "happy", "restless", "unwell"];
 const CONDITION_LABELS = { napping: "Napping", calm: "Calm", happy: "Happy", restless: "Restless", unwell: "Not feeling well" };
@@ -30,7 +35,7 @@ const minutesOn = (baseDate, date, time) => {
  * The visit that follows `s` for the same person, with a different caregiver, starting after
  * `s` starts and no later than an hour after it ends. Overlaps count (both there at once).
  */
-async function nextVisitAfter(db, s) {
+async function nextVisitAfter(db, s, { windowMin = HANDOFF_WINDOW_MIN } = {}) {
   if (!s || !s.scheduled_date || !s.scheduled_time || !s.care_recipient_id) return null;
   const start = BookingRank.toMin(s.scheduled_time);
   const end = start + Math.round((Number(s.duration_hours) || 0) * 60);
@@ -51,7 +56,7 @@ async function nextVisitAfter(db, s) {
   let best = null;
   for (const r of rows) {
     const m = minutesOn(s.scheduled_date, r.scheduled_date, r.scheduled_time);
-    if (m == null || m <= start || m > end + HANDOFF_WINDOW_MIN) continue;
+    if (m == null || m <= start || m > end + windowMin) continue;
     if (!best || m < best.m) best = { m, r };
   }
   if (!best) return null;
@@ -62,6 +67,7 @@ async function nextVisitAfter(db, s) {
     caregiverFirstName: r.caregiver_first_name || null,
     date: r.scheduled_date,
     time: r.scheduled_time,
+    soon: best.m <= end + HANDOFF_WINDOW_MIN,
   };
 }
 
@@ -110,5 +116,4 @@ async function buildSnapshot(db, s, tz) {
 
 module.exports = {
   HANDOFF_WINDOW_MIN, PROMPT_BEFORE_END_MIN, CONDITIONS, CONDITION_LABELS,
-  nextVisitAfter, promptDue, buildSnapshot,
-};
+  nextVisitAfter, promptDue, buildSnapshot, HANDOFF_WRITE_WINDOW_MIN };

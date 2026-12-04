@@ -31,6 +31,21 @@ const WINDOW_DAYS = 45;
 
 const ENTRIES = [
   {
+    id: "handoff-speak",
+    version: "1.175.0",
+    date: "2026-12-04",
+    audience: ["caregiver"],
+    title: "Say your hand-off note out loud",
+    body: "You can leave a hand-off note any time during your visit now, for whoever is booked after you that day or the next morning. Tap Speak your note, talk, and tap Stop: your words show up in the box to check before you send.",
+    howTo: [
+      "On your visit, tap \"Leave a hand-off note for\" the next caregiver",
+      "Tap Speak your note, say it, then tap Stop",
+      "Read it over, fix anything, and tap Send",
+    ],
+    examples: ["Mom had a big lunch and is napping", "Mom took the 2:00 pills, the evening ones are still due"],
+    preview: "handoffSpeak",
+  },
+  {
     id: "vetted-check",
     version: "1.174.2",
     date: "2026-12-04",

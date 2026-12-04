@@ -257,6 +257,8 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
       clearTimeout(timer);
       if (r?.ok) {
         const d = await r.json();
+        // v1.175.0 — `next` now reaches a day ahead, so Check Out asks whenever anyone is booked
+        // after her that day or the next morning (it was only within the hour). Skip is one tap.
         if (d.next && !d.outgoing) { setHandoffFor({ s, then: go }); return; }
       }
     } catch (e) { /* go on to check-out */ }
@@ -2258,15 +2260,17 @@ const CaretakerHub = window.CaretakerHub = ({ onNeedsOnboarding, initialTab }) =
                     </div>
                   )}
 
-                  {/* ─── v1.154.0 — the hand-off: asked 15 minutes before the end ─── */}
-                  {isActive && s.handoffAsked && !s.handoffWritten && (
+                  {/* ─── v1.154.0 — the hand-off: asked 15 minutes before the end ───
+                      v1.175.0 — and offered for the WHOLE visit whenever someone is booked after
+                      her within a day (handoffNextName). Tina couldn't find a way to leave one. */}
+                  {isActive && (s.handoffAsked || s.handoffNextName) && !s.handoffWritten && (
                     <button data-testid="handoff-ask" onClick={(e) => { e.stopPropagation(); setHandoffFor({ s, then: null }); }}
                       style={{
                         marginTop: 10, width: '100%', minHeight: 48, padding: '10px 14px', borderRadius: 12, textAlign: 'left', cursor: 'pointer',
                         border: '1.5px solid var(--role-color)', background: 'var(--bg-teal-light)', color: 'var(--text-primary)',
                         font: 'inherit', fontSize: 14, fontWeight: 700,
                       }}>
-                      Someone else is next {'—'} leave a hand-off note {'›'}
+                      {s.handoffNextName ? `Leave a hand-off note for ${s.handoffNextName}` : `Someone else is next ${'\u2014'} leave a hand-off note`} {'›'}
                     </button>
                   )}
                   {/* v1.156.0 — Pete: "if she was awake from 2 to 5 AM...Tina should know that when
