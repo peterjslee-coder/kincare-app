@@ -12,7 +12,7 @@ const { sendPushToUser } = require("./push");
 const ticketRouter = require("./tickets");
 const { captureException } = require("../utils/sentry");
 const { caregiverIdentityVerified } = require("../utils/identity");
-const { resolvePaymentMethod, describePaymentMethod } = require("../utils/paymentMethod");
+const { resolveHoldMethod, describePaymentMethod } = require("../utils/paymentMethod");
 
 // emitToUser injected from server.js at startup
 let _emitToUser = null;
@@ -227,7 +227,8 @@ async function authorizeSessionPayment(sessionId, opts = {}) {
     //
     // Same resolver auto-pay uses, so the hold and the charge can no longer disagree about
     // which card is being used.
-    pm = await resolvePaymentMethod(stripe, payerCustomerId);
+    // v1.173.1 — a hold is card-only (Stripe cannot hold a bank account); see resolveHoldMethod.
+    pm = await resolveHoldMethod(stripe, payerCustomerId);
     if (!pm) return { error: "no_payment_method", payerUserId: session.billing_user_id || session.family_user_id };
 
     // ─── v1.117.0 — a declined card is retried on purpose, not every minute ───

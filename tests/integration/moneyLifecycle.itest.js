@@ -146,12 +146,26 @@ describe("authorizing a shift", () => {
     expect(mockCreated[0].opts.idempotencyKey).toContain("pm_card_2");
   });
 
-  test("ACH is accepted, not just cards", async () => {
-    mockSavedMethods = [{ id: "pm_ach_1", type: "us_bank_account", us_bank_account: { last4: "6789", bank_name: "Chase" } }];
+  // v1.173.1 — this test used to assert the hold went on the bank. The mock accepted that; real
+  // Stripe refuses capture_method:"manual" for us_bank_account. The hold is card-only.
+  test("with a bank AND a card on file, the hold goes on the card", async () => {
+    mockSavedMethods = [
+      { id: "pm_ach_1", type: "us_bank_account", us_bank_account: { last4: "6789", bank_name: "Chase" } },
+      { id: "pm_card_1", type: "card", card: { last4: "4242" } },
+    ];
     const { sessionId } = await fundableSession();
     const r = await acct.authorizeSessionPayment(sessionId);
     expect(r.error).toBeUndefined();
-    expect(mockCreated[0].args.payment_method_types).toEqual(["us_bank_account"]);
+    expect(mockCreated[0].args.payment_method).toBe("pm_card_1");
+    expect(mockCreated[0].args.payment_method_types).toEqual(["card"]);
+  });
+
+  test("a bank-only payer gets no hold — Stripe cannot hold a bank account", async () => {
+    mockSavedMethods = [{ id: "pm_ach_1", type: "us_bank_account", us_bank_account: { last4: "6789", bank_name: "Chase" } }];
+    const { sessionId } = await fundableSession();
+    const r = await acct.authorizeSessionPayment(sessionId);
+    expect(r.error).toBe("no_payment_method");
+    expect(mockCreated.length).toBe(0);
   });
 
   test("with no saved method it says so, and names who must fix it", async () => {
