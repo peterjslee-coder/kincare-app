@@ -142,20 +142,26 @@ router.post("/session/:sessionId", blockWhileImpersonating("write a hand-off"), 
         condition, note || null, snapshot, skip ? 1 : 0);
     }
 
-    if (!skip && next.caregiverUserId) {
-      try {
-        const me = await db.prepare("SELECT first_name FROM users WHERE id = ?").get(req.user.id);
-        const { sendPushToUser } = require("./push");
-        // No condition or note on the lock screen — those are the PHI.
-        await sendPushToUser(next.caregiverUserId, {
-          title: `Hand-off from ${me?.first_name || "the caregiver before you"}`,
-          body: "Read it before your visit.",
-          data: { type: "visit_handoff", sessionId: next.sessionId, page: "dashboard" },
-        }, "visit_handoff");
-      } catch (e) { /* the note stands whether or not the push lands */ }
-    }
     const row = await db.prepare(`${HANDOFF_SQL} WHERE h.id = ?`).get(id);
     res.json({ success: true, handoff: shape(row, { you: "from" }) });
+
+    // v1.175.1 — tell the next caregiver AFTER answering. Tina, 12/4: her note saved and Faith
+    // read it, but her phone sat on "Sending…" because this push was awaited before res.json.
+    // The note is the thing she is waiting on; the push is a courtesy that can take its time.
+    if (!skip && next.caregiverUserId) {
+      (async () => {
+        try {
+          const me = await db.prepare("SELECT first_name FROM users WHERE id = ?").get(req.user.id);
+          const { sendPushToUser } = require("./push");
+          // No condition or note on the lock screen — those are the PHI.
+          await sendPushToUser(next.caregiverUserId, {
+            title: `Hand-off from ${me?.first_name || "the caregiver before you"}`,
+            body: "Read it before your visit.",
+            data: { type: "visit_handoff", sessionId: next.sessionId, page: "dashboard" },
+          }, "visit_handoff");
+        } catch (e) { /* the note stands whether or not the push lands */ }
+      })();
+    }
   } catch (err) {
     console.error("Hand-off write error:", err);
     res.status(500).json({ error: "Could not save the hand-off" });

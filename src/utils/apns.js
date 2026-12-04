@@ -88,7 +88,7 @@ function _post(deviceToken, body, extraHeaders) {
     const client = http2.connect(host);
     const timer = setTimeout(() => {
       try { client.destroy(); } catch { /* already gone */ }
-      finish(reject, new Error("APNs timeout"));
+      finish(reject, Object.assign(new Error("APNs timeout"), { code: "push_timeout" })); // v1.175.1 — not retried
     }, APNS_TIMEOUT_MS);
     client.on("error", (err) => finish(reject, err));
 

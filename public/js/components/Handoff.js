@@ -150,7 +150,7 @@ function HandoffSheet({ sessionId, timezone, onDone, onClose, checkingOut }) {
     setSaving(true);
     try {
       const r = await apiFetch(`/api/handoffs/session/${sessionId}`, {
-        method: 'POST', body: JSON.stringify(skip ? { skip: true } : { condition, note }),
+        method: 'POST', body: JSON.stringify(skip ? { skip: true } : { condition, note }), timeoutMs: 15000,
       });
       if (r?.ok) {
         if (!skip) showToast(`Sent to ${data?.next?.firstName || 'the next caregiver'}`, 'success');
@@ -159,7 +159,24 @@ function HandoffSheet({ sessionId, timezone, onDone, onClose, checkingOut }) {
         const d = await r?.json?.().catch(() => null);
         showToast(d?.error || 'Could not save the hand-off', 'error');
       }
-    } catch (e) { showToast('Could not reach the server — check your connection', 'error'); }
+    } catch (e) {
+      // v1.175.1 — Tina, 12/4: the note had SAVED, but the reply never came back, so the
+      // button sat on "Sending…". When the request dies, ask the server whether it landed
+      // before telling her it failed — a note that went through must read as sent.
+      let landed = false;
+      try {
+        const g = await apiFetch(`/api/handoffs/session/${sessionId}`, { timeoutMs: 10000 });
+        const d = g?.ok ? await g.json() : null;
+        landed = !!(d?.outgoing && (skip || !d.outgoing.skipped));
+      } catch (e2) { /* still offline — fall through */ }
+      if (landed) {
+        if (!skip) showToast(`Sent to ${data?.next?.firstName || 'the next caregiver'}`, 'success');
+        setSaving(false);
+        onDone && onDone();
+        return;
+      }
+      showToast('Could not reach the server \u2014 check your connection and try again', 'error');
+    }
     setSaving(false);
   };
 
